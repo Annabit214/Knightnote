@@ -280,7 +280,7 @@ function rating(a,i){
 }
 function cohort(r){
  if(!r.elo)return '<small>'+(r.forced?'Only legal move':r.label=='Book'||r.phase=='Opening'?'Opening theory':'No rating · needs 10 full moves and a known 3+ minute time control')+'</small>'
- return '<div class="brief"><b class="green">Move rating ≈ '+r.elo+'</b> · Lichess scale<br><small>Average error ≈ 318 points · '+(r.seconds==null?'no clock data':'clock included')+'</small></div>'
+ return '<div class="brief"><b class="green">Move rating ≈ '+r.elo+'</b> · Lichess scale<br><small>Typical error ≈ '+(r.clockModel?274:281)+' points · '+(r.clockModel?'clock included':'without clock')+'</small><br>Similar positions · '+r.risk+'% slip rate<br><small>'+r.choices.length+' legal moves · '+r.gap+' point gap between the top two</small></small></div>'
 }
 const chance=c=>100/(1+Math.exp(-.00368208*c))
 function perspective(){
@@ -310,10 +310,10 @@ function overview(){
 }
 function explain(r){
  let text=r.detail?sideName(r.side)+' '+r.detail+'.<br>':''
- text+=why[r.label]
+ text+=r.warning||why[r.label]
  if(r.label=='Great'&&r.second)text+=' '+r.second+' costs '+r.gap+' points of winning chances.'
  else if(r.loss>=2)text+=' This costs about '+Math.round(r.loss)+' percentage points of winning chances.'
- if(r.best!=r.san&&r.idea&&!r.idea.startsWith('moves the')&&r.idea!=r.detail)text+=' '+r.best+' '+r.idea+'.'
+ if(!r.warning&&r.best!=r.san&&r.idea&&!r.idea.startsWith('moves the')&&r.idea!=r.detail)text+=' '+r.best+' '+r.idea+'.'
  return '<div class="note">'+text+'<br><b>Best line</b> '+r.line+(r.reply&&r.best!=r.san?'<br>After '+r.san+' · '+r.reply:'')+'</div><div class="muted">'+r.phase+' · '+r.acc+'% accuracy'+(r.seconds!=null?' · '+r.seconds+'s':'')+'<br>'+cohort(r)+'</div>'
 }
 function stats(){
@@ -326,7 +326,7 @@ function stats(){
  count('Only legal move',r=>r.forced)+count('Recaptures',r=>r.recapture)+
  metric('Clocked moves',a=>a.filter(r=>r.seconds!=null).length)+metric('Mean think time',a=>{let t=a.filter(r=>r.seconds!=null);return t.length?(t.reduce((s,r)=>s+r.seconds,0)/t.length).toFixed(1)+'s':'—'})+
  metric('When ahead',(a,i)=>average(a.filter(r=>r.before*(i?-1:1)>100)))+metric('When behind',(a,i)=>average(a.filter(r=>r.before*(i?-1:1)<-100)))+mean('Space · squares','space')+mean('Isolated pawns','isolated')+mean('Doubled pawns','doubled')+mean('Pinned enemies','pins')+metric('Endgame result',(a,i)=>!a.some(r=>r.phase=='Endgame')||game.result=='*'?'—':game.result=='1/2-1/2'?'Draw':game.result==(i?'0-1':'1-0')?'Win':'Loss')+'</div>'+
- '<details><summary>How scores work</summary>Stockfish 19 · '+game.nodes+' nodes per position. Accuracy blends arithmetic and harmonic means (5-point offset) of move scores based on winning chance lost. Played like compares accuracy against 8,762 analyzed Lichess games from January 2025, using 200-point groups with at least 50 player results. PGN ratings get 40 moves of prior weight. Different rating pools and one-game variance make this approximate. Move rating estimates the rating of a player making a similar move, not the minimum skill needed to find it. Two regressions trained on 332,136 moves use evaluation loss, prior loss, game length, captures, checks, time control and optional think time. On 84,211 moves by held-out players, mean absolute error was 318 points compared with 344 for a constant estimate. One move is weak evidence. Bullet, unknown time controls and the first 20 plies are excluded.<br>Centipawn loss is capped at 1,000 per move. Center control counts attacked central squares. King pressure counts adjacent squares attacked by the opponent. Critical decisions have a 10-point winning chance gap between the two best moves.<br>Opening covers ten moves. Endgame begins at 20 or fewer non-pawn material points excluding kings. Tactics include forcing moves, forks and critical decisions. Strategy covers quiet middlegame moves. Space counts attacked squares in enemy territory. Pawn, pin and space values are averages after each move. Ahead and behind use a one-pawn advantage or deficit.</details>'
+ '<details><summary>How scores work</summary>Stockfish 19 · '+game.nodes+' nodes per position. Accuracy blends arithmetic and harmonic means (5-point offset) of move scores based on winning chance lost. Played like compares accuracy against 8,762 analyzed Lichess games from January 2025, using 200-point groups with at least 50 player results. PGN ratings get 40 moves of prior weight. Different rating pools and one-game variance make this approximate. The move estimate combines decision quality with earlier play, timing, checks, exchanges and difficulty. It estimates a player rating on the Lichess scale. It does not say which rating is required to find a move. Difficulty uses the share of comparable positions where the player lost at least five percentage points of winning chances. Groups reflect the evaluation, captures, check and the last opponent error. Stockfish’s gap measures how much the second choice costs, in percentage points.<br>Training used 2,042,932 decisions from the January 2025 Lichess archive. On 514,544 decisions from held-out players, mean absolute error was 274 points with clocks and 281 without. One move is weak evidence. Bullet, unknown time controls and the first 20 plies are excluded.<br>Centipawn loss is capped at 1,000 per move. Center control counts attacked central squares. King pressure counts adjacent squares attacked by the opponent. Critical decisions have a 10-point winning chance gap between the two best moves.<br>Opening covers ten moves. Endgame begins at 20 or fewer non-pawn material points excluding kings. Tactics include forcing moves, forks and critical decisions. Strategy covers quiet middlegame moves. Space counts attacked squares in enemy territory. Pawn, pin and space values are averages after each move. Ahead and behind use a one-pawn advantage or deficit.</details>'
 }
 function coach(){return '<div style="margin:auto;text-align:center"><h1>AI</h1><p>Coming soon</p></div>'}
 const providers=['chesscom','lichess','google']
@@ -561,7 +561,7 @@ async function playMove(move){
  let ticket=++version
  busy=true;tab=1;render()
  try{
-  let r=await request('/variation',{raw:game.raw,at,line:[...branch.map(x=>x.uci),move],loss:[...rows().slice(0,at),...branch].slice(-2).map(x=>x.loss)})
+  let r=await request('/variation',{raw:game.raw,at,line:[...branch.map(x=>x.uci),move],loss:[...rows().slice(0,at),...branch].map(x=>x.modelLoss??x.loss)})
   if(ticket==version)branch.push(r)
  }catch(e){if(ticket==version)alert(e.message)}
  finally{if(ticket==version){busy=false;render()}}
@@ -720,8 +720,41 @@ def factors(san,side,p,q,ply,prev,secs,base):
     bad=math.log1p(loss)
     return [1,bad,min(loss,30)/30,abs(adv),adv,cap,check,min(100,ply)/100,
         bad*abs(adv),cap*bad,check*bad,math.log1p(prev),int(base>=480),lag,lag*bad,lag*cap]
-# January 2025 Lichess sample. OLS fits, player-disjoint 80/20 split.
-COEFS=[[1745.43768, -1.66091, -208.63374, -397.87168, 18.80347, -4.07523, -41.96636, 381.97625, 29.1244, 5.65534, -5.29626, -22.05366, -109.17323], [1850.38742, -6.86241, -227.14817, -400.81703, 20.94624, -33.46533, -40.45337, 335.01865, 32.41315, 7.19829, -6.98555, -20.34098, -84.78893, -52.26015, 6.62469, 7.92845]]
+# Lichess January 2025, 240 MiB compressed prefix, 53,926 evaluated games.
+# OLS fitted on 2,042,932 moves. Hold out usernames where CRC32(name) % 5 == 0.
+# Risk cells count 5-point chance drops, smoothed with 5 errors / 25 trials.
+COEFS,RISKS=[[[2184.639713, -10.997667, -53.673289, 237.131049, -95.698553, -21.934642, 7.59777, 851.917546, 14.70344, 6.156897, -4.467738, 8.447639, 140.313693, -646.294791, 64.656764, 97.181109, -513.49606, 7.198825, 3.685242, 33.714189, -10.462346, -788.22913, 656.551877, -11.769335, -480.938255, 31.667141, -284.911817, 7.808721, 8.037095, -0.822245, 246.620188, 40.766295], [2571.778684, -9.626745, -48.733137, 272.263401, -79.493604, -44.229146, 13.973034, 746.249384, 16.3982, 5.088019, -4.378793, 8.176349, 128.2455, -122.680959, 2.707625, 14.920275, -548.399242, 50.539065, 165.568085, -540.171373, -23.485868, 7.530705, 33.064909, -8.378944, -817.890475, 621.124316, -19.325388, -466.002645, 38.885867, -163.307344, 5.441099, 5.477457, -0.98413, 432.943989, 29.305848, -569.44507, 129.237419, -2.74267, 28.438554, 16.885073, -29.765204]], [0.264109, 0.255775, 0.098562, 0.357811, 0.362952, 0.336404, 0.503966, 0.489225, 0.437786, 0.199721, 0.166914, 0.072355, 0.240511, 0.235098, 0.248853, 0.328065, 0.32563, 0.294421, 0.226765, 0.239558, 0.135762, 0.263544, 0.311089, 0.328895, 0.343483, 0.359977, 0.308685, 0.105903, 0.124147, 0.084262, 0.123539, 0.131259, 0.160305, 0.16847, 0.175062, 0.160622, 0.2, 0.2, 0.2, 0.2, 0.2, 0.2, 0.2, 0.2, 0.2, 0.2, 0.2, 0.2, 0.2, 0.2, 0.2, 0.2, 0.2, 0.2, 0.2, 0.2, 0.2, 0.2, 0.2, 0.2, 0.2, 0.2, 0.2, 0.2, 0.2, 0.2, 0.2, 0.2, 0.2, 0.2, 0.2, 0.2, 0.167115, 0.137928, 0.11818, 0.263444, 0.226187, 0.210821, 0.408406, 0.385685, 0.38676, 0.123418, 0.112055, 0.089742, 0.191977, 0.169808, 0.165571, 0.274949, 0.269386, 0.309859, 0.154147, 0.13392, 0.107973, 0.23239, 0.226335, 0.21452, 0.310865, 0.298178, 0.302149, 0.090874, 0.088089, 0.077047, 0.133279, 0.127399, 0.179775, 0.152924, 0.164315, 0.15544, 0.051212, 0.048119, 0.022709, 0.152448, 0.138389, 0.102168, 0.332306, 0.319525, 0.278755, 0.024659, 0.02102, 0.013684, 0.097222, 0.095539, 0.107108, 0.263158, 0.255778, 0.298413, 0.04105, 0.044557, 0.027704, 0.154923, 0.131387, 0.09574, 0.316045, 0.283676, 0.201354, 0.018083, 0.01586, 0.014552, 0.052434, 0.050515, 0.066246, 0.170732, 0.143478, 0.134454]]
+def move_prediction(r,prior,duration):
+    # Historical risk uses only information available before the decision.
+    san=r['san']
+    p,q=prob(r['before']),prob(r['cp'])
+    side=r['side']
+    mine=prior[-2::-2]
+    previous=prior[-1]
+    prev=mine[0]['modelLoss']
+    sec=r.get('seconds')
+    clock=sec is not None and sum(x.get('seconds') is not None for x in mine)>=len(mine)*.75
+    f=factors(san,side,p,q,len(prior),prev,sec,duration)
+    _,bad,_,_,adv,cap,check,_,_,_,_,_,_,lag,_,_=f
+    last=previous['modelLoss']
+    hist=sum(math.log1p(x['modelLoss']) for x in mine)/len(mine)
+    bl=sum(x['modelLoss']>=5 for x in mine)/len(mine)
+    caps=sum('x' in x['san'] for x in prior)
+    precap=int('x' in previous['san'])
+    rec=int(cap and precap and previous['san'].rstrip('+#')[-2:]==san.rstrip('+#')[-2:])
+    incheck=int('+' in previous['san'])
+    idx=((int(abs(adv)>.5)*2+int(abs(adv)>.85))*2+precap)*2+incheck
+    idx=(idx*3+int(last>2)+int(last>10))*3+int(caps>=10)+int(caps>=20)
+    risk=RISKS[idx]
+    if not clock:f=f[:13]
+    f.extend([hist,hist**2,bl,abs(adv)**2,rec,incheck,precap,math.log1p(last),caps/30,risk,risk*bad,risk*hist,
+        (r['modelLoss']<1)*risk,math.log1p(min(duration,3600)/180),check*rec,cap*hist,bad*hist,min(len(prior),60)/60,adv*hist])
+    if clock:
+        pace=sum(math.log1p(min(x.get('seconds') or 0,60)) for x in mine)/len(mine)
+        f.extend([pace,pace**2,pace*bad,lag*lag,lag*rec,pace*hist])
+    estimate=sum(x*y for x,y in zip(f,COEFS[int(clock)],strict=True))
+    r.update(elo=25*round(estimate/25),risk=round(100*risk,1),clockModel=clock)
+
 def annotate(b,r,prior,tc):
     m=b.parse_uci(r['uci'])
     best=b.parse_san(r['best'])
@@ -731,13 +764,16 @@ def annotate(b,r,prior,tc):
     q=prob(r['cp'])
     control=re.fullmatch(r'(\d+)(?:\+(\d+))?',tc)
     duration=int(control[1])+40*int(control[2] or 0) if control else 0
-    prev=prior[-2]['loss'] if len(prior)>=2 else 0
-    sec=r.get('seconds')
+    r['modelLoss']=max(0,(p-q)*(1-2*r['side']))
     r.update(solution=best.uci(),elo=None,forced=forced,fen=b.fen(),choices=[a.uci() for a in b.legal_moves] if not b.is_game_over() else [])
-    if not forced and r['label']!='Book' and r['phase']!='Opening' and len(prior)>=20 and duration>=180:
-        f=factors(r['san'],r['side'],p,q,len(prior),prev,sec,duration)
-        estimate=sum(x*y for x,y in zip(f,COEFS[int(sec is not None)]))
-        r['elo']=25*round(estimate/25)
+    # A saturated winning probability can hide a newly forced mate.
+    sign=1 if side else -1
+    if m!=best and r['before']*sign>=-90000 and r['cp']*sign < -90000:
+        r.update(label='Blunder' if r['loss']>=20 else 'Mistake',warning='This allows forced checkmate. Compare the best defense below.')
+    elif m!=best and r['before']*sign>90000 and r['cp']*sign<=90000:
+        r.update(label='Miss',warning='Stockfish found a forced mate before this move. Try to find the finishing sequence.')
+    if not forced and r['label']!='Book' and r['phase']!='Opening' and len(prior)>=20 and 180<=duration<=86400:
+        move_prediction(r,prior,duration)
     r['cpLoss']=min(1000,max(0,(r['before']-r['cp'])*(1 if side else -1))) if m!=best else 0
     r['critical']=not forced and r.get('gap',0)>=10
     r['tactic']=not forced and (r['critical'] or b.is_check() or b.gives_check(best) or b.gives_check(m) or
@@ -812,13 +848,15 @@ def variation(req):
     for m in moves[:index]+line[:-1]:
         if isinstance(m,str):m=b.parse_uci(m)
         if not m or b.is_game_over(): raise ValueError('Game over')
-        path=(path+' '+b.san(m)).strip()
+        san=b.san(m)
+        path=(path+' '+san).strip()
         b.push(m)
-        prior.append(dict(loss=0))
+        prior.append(dict(loss=0,modelLoss=0,san=san))
     if b.is_game_over(): raise ValueError('Game over')
     m=b.parse_uci(line[-1])
     if not m: raise ValueError('Select a legal move.')
-    for row,loss in zip(reversed(prior),reversed(req.get('loss',[]))):row['loss']=max(0,min(100,float(loss)))
+    for row,loss in zip(reversed(prior),reversed(req.get('loss',[]))):
+        row['loss']=row['modelLoss']=max(0,min(100,float(loss)))
     data['spent']=[None]
     if not branch_slot.acquire(False): raise ValueError('Still evaluating. Try again in a moment.')
     try:
@@ -940,7 +978,7 @@ def games_api(req):
         last=db.execute('SELECT finished FROM sync WHERE account=?',(key,)).fetchone()
         with job_lock:
             job=jobs.get(key,{})
-            if enabled and not job.get('busy') and (req.get('refresh') or (req.get('open') and not job and not last)):
+            if enabled and not job.get('busy') and (req.get('refresh') or (req.get('open') and (not last or time.time()-last[0]>900) and not job.get('status','').startswith('Rate limited'))):
                 job=jobs[key]=dict(busy=True,status='Fetching public games…')
                 threading.Thread(target=sync_games,args=(provider,key,name,0 if req.get('full') or not last else last[0]),daemon=True).start()
         query=' FROM games WHERE account=?'
