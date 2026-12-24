@@ -223,19 +223,24 @@ i svg,.sq i svg{width:80%;height:80%;position:static;filter:none}
 @media(max-width:920px){main{display:block;width:min(95%,640px)}aside{height:auto;margin-top:12px}header>div{gap:6px}header button{padding:9px;font-size:12px}.brand{font-size:17px}.labels{row-gap:5px}.actions{bottom:0}#content{gap:10px}}
 @media(max-width:480px){.logo{display:none}header>div{flex-wrap:wrap}.brand{font-size:16px}.person{font-size:14px}}
 #board{touch-action:none;user-select:none;-webkit-user-select:none}.sq{cursor:pointer}.sq>*{pointer-events:none}.sq.chosen{box-shadow:inset 0 0 0 4px #3c7344;background:#bad771}.sq.target:after{position:absolute;content:'';inset:35%;border-radius:100%;background:#284a3277}.sq.target:has(svg):after{inset:2%;background:none;box-shadow:inset 0 0 0 5px #284a3277}.ghost{position:fixed;transform:translate(-50%,-50%);pointer-events:none;z-index:40;filter:drop-shadow(0 6px 5px #1116)}
+#settings{max-height:90vh}#settings .tabs{margin:6px 0 14px;padding:0}#settings .tabs button{font-size:13px;white-space:nowrap}#settings .provider{padding:14px;border-radius:12px;background:#191d1b;margin:12px 0}#settings .provider p{font-size:13px;margin:7px 0}#settings a{color:var(--lime);font-size:13px}#settings .provider label{display:flex;gap:8px;align-items:center;font-size:13px}#settings input[type=checkbox]{width:16px;height:16px;accent-color:var(--lime);margin:0;flex:none}#settings button.wide{position:sticky;bottom:0;margin-top:10px}#mine{accent-color:var(--lime)}
 </style>
 <header><div><span class="logo" id="logo"></span><span class="brand">Knight<b>note</b></span><span class="push"></span><span class="engine">Stockfish 19 · Local</span><button onclick="library()">History</button><button onclick="preferences()">Settings</button><button class="primary" onclick="openImport()">＋ New game</button></div></header>
 <main><section><div class="person" id="topPlayer"></div><div id="stage"><div id="eval"></div><div id="board" aria-label="Chess position"></div></div><div class="person" id="bottomPlayer"></div><nav id="controls"></nav></section>
 <aside><div class="tabs" id="tabs"></div><div id="content"></div></aside></main>
-<dialog id="history"><div class="row"><h2>Game history</h2><button class="push" onclick="$('history').close()">✕</button></div><p>Saved on this computer</p><button onclick="if(game)exportPGN()">Export current PGN</button><div id="saved"></div></dialog>
+<dialog id="history"><div class="row"><h2>Game history</h2><button class="push" onclick="$('history').close()">✕</button></div><p>Saved on this computer</p><label class="row"><input type="checkbox" style="flex:none;width:auto" id="mine">My games only</label><button onclick="if(game)exportPGN()">Export current PGN</button><div id="saved"></div></dialog>
 <dialog id="settings"><div class="row"><h1>Settings</h1><button class="push" onclick="$('settings').close()">✕</button></div>
-<p><a style="color:var(--lime)" href="/">Knightnote</a> · Drag this link to your bookmarks bar.</p><h3>Local profile</h3><p class="muted">Match player names in your PGNs. Reviews are shared by this computer’s OS account.</p>
-<input id="optalias" placeholder="Your player name"><input id="optchesscom" placeholder="Chess.com username"><input id="optother" placeholder="Other chess username">
-<div class="row wrap" id="accounts"></div><p class="muted" id="authmsg">Optional identity only. Google requires a Desktop OAuth client file. Usernames are unverified.</p>
+<div class="tabs"><button id="pref0" onclick="panel(0)">General</button><button id="pref1" onclick="panel(1)">Accounts</button><button id="pref2" onclick="panel(2)">Report a bug</button></div><div id="panel0"><p><a style="color:var(--lime)" href="/">Knightnote</a> · Drag this link to your bookmarks bar.</p><h3>Local profile</h3><p class="muted">Match player names in your PGNs. Reviews are shared by this computer’s OS account.</p>
+<input id="optalias" placeholder="Your player name"><input id="optother" placeholder="Other chess username">
 <label>Review perspective<select id="optside"><option value="auto">Match my name, otherwise winner or White</option><option value="0">White</option><option value="1">Black</option></select></label>
 <label>Default search<select id="optdepth"><option value="6000">Quick</option><option value="30000">Balanced</option><option value="150000">Deep</option></select></label>
 <label>Move pieces<select id="optinput"><option value="both">Click or drag</option><option value="click">Click then click</option><option value="drag">Drag only</option></select></label><label>Playback<select id="optspeed"><option value="1800">Slow</option><option value="950">Normal</option><option value="450">Fast</option></select></label>
 <label>Evaluation bar<select id="optbar"><option value="show">Show</option><option value="hide">Hide</option></select></label>
+</div><div hidden id="panel1"><h3>Connected accounts</h3><p class="muted">These permissions control local name matching. They do not change website permissions. Games are never uploaded. Connecting or disconnecting saves settings immediately.</p><p class="green" id="authmsg" role="status"></p><div id="accounts"></div></div>
+<div hidden id="panel2"><h3>Bug report center</h3><p>Check for an existing issue or open a draft on GitHub. Reports are public once submitted. Leave out player names, PGNs, passwords and personal details.</p>
+<p><a target="_blank" rel="noreferrer" href="https://github.com/Annabit214/Knightnote/issues">Browse known issues ↗</a></p>
+<p><a target="_blank" rel="noreferrer" href="https://github.com/Annabit214/Knightnote/issues/new?title=Bug%3A%20&amp;body=What%20happened%3F%0A%0ASteps%20to%20reproduce%0A1.%20%0A%0AExpected%20result%0A%0AOperating%20system%20and%20browser%0A">Open bug report draft ↗</a></p>
+<p class="muted">Knightnote does not attach logs or game data. Review and submit the draft yourself.</p></div>
 <button class="wide primary" onclick="applySettings()">Save settings</button></dialog>
 <dialog id="importer"><div class="row"><h1>New game</h1><button class="push" onclick="closeImport()">✕</button></div><p>Paste a PGN or type moves in chess notation.</p>
 <textarea id="pgn" placeholder="1. e4 e5 2. Nf3 Nc6 3. Bb5 a6" spellcheck="false"></textarea>
@@ -270,7 +275,7 @@ function cohort(r){
 }
 const chance=c=>100/(1+Math.exp(-.00368208*c))
 function perspective(){
- let names=[cfg.alias,cfg.chesscom,cfg.lichess,cfg.other].filter(Boolean).map(x=>x.toLowerCase())
+ let names=namesFor('Match')
  let i=game.players.findIndex(p=>names.includes(p.name.toLowerCase()))
  return cfg.side=='auto'||!cfg.side?(i<0?+(game.result=='0-1'):i):+cfg.side
 }
@@ -315,22 +320,73 @@ function stats(){
  '<details><summary>How scores work</summary>Stockfish 19 · '+game.nodes+' nodes per position. Accuracy blends arithmetic and harmonic means (5-point offset) of move scores based on winning chance lost. Played like compares accuracy against 8,762 analyzed Lichess games from January 2025, using 200-point groups with at least 50 player results. PGN ratings get 40 moves of prior weight. Different rating pools and one-game variance make this approximate. Move rating estimates the rating of a player making a similar move, not the minimum skill needed to find it. Two regressions trained on 332,136 moves use evaluation loss, prior loss, game length, captures, checks, time control and optional think time. On 84,211 moves by held-out players, mean absolute error was 318 points compared with 344 for a constant estimate. One move is weak evidence. Bullet, unknown time controls and the first 20 plies are excluded.<br>Centipawn loss is capped at 1,000 per move. Center control counts attacked central squares. King pressure counts adjacent squares attacked by the opponent. Critical decisions have a 10-point winning chance gap between the two best moves.<br>Opening covers ten moves. Endgame begins at 20 or fewer non-pawn material points excluding kings. Tactics include forcing moves, forks and critical decisions. Strategy covers quiet middlegame moves. Space counts attacked squares in enemy territory. Pawn, pin and space values are averages after each move. Ahead and behind use a one-pawn advantage or deficit.</details>'
 }
 function coach(){return '<div style="margin:auto;text-align:center"><h1>AI</h1><p>Coming soon</p></div>'}
-async function preferences(){
- stop();board()
- for(let k of ['alias','chesscom','other','side','depth','speed','bar','input'])$('opt'+k).value=cfg[k]||({side:'auto',depth:30000,speed:950,bar:'show',input:'both'}[k]||'')
- $('accounts').innerHTML=['lichess','google'].map(k=>cfg[k]?'<button onclick="unlink(\''+k+'\')">'+esc(cfg[k])+' · Disconnect</button>':'<button onclick="login(\''+k+'\')">Sign in with '+(k=='google'?'Google':'Lichess')+'</button>').join('')
- $('settings').showModal()
+const providers=['chesscom','lichess','google']
+const labels={chesscom:'Chess.com',lichess:'Lichess',google:'Google'}
+const sites={chesscom:'https://www.chess.com',lichess:'https://lichess.org',google:'https://accounts.google.com'}
+const fields=['alias','chesscom','other','side','depth','speed','bar','input']
+let googleReady=false
+function namesFor(use){
+ return [cfg.alias,cfg.other,...providers.filter(k=>cfg[k+use]!='off').map(k=>cfg[k])].filter(Boolean).map(x=>x.toLowerCase())
+}
+function panel(n){
+ for(let i=0;i<3;i++){
+  $('panel'+i).hidden=i!=n
+  $('pref'+i).classList.toggle('on',i==n)
+ }
+ $('settings').scrollTop=0
+}
+function warn(box){
+ let msg=box.checked?'Allow this profile to identify matching player names in local history?':'This account will no longer select your side automatically. Existing reviews will stay on this device.'
+ if((box.checked&&box.id.endsWith('History')||!box.checked&&box.id.endsWith('Match'))&&!confirm(msg))box.checked=!box.checked
+}
+function accounts(){
+ $('accounts').innerHTML=providers.map(k=>{
+ let description=k=='chesscom'?'Connect by username matching only. No password, sign-in verification or access to your Chess.com account.':k=='lichess'?'Lichess sign-in reads your username once. No token is saved.':'Google sign-in reads your profile name once. No token is saved.'
+ let method=k=='chesscom'?'<div class="row"><input id="optchesscom" aria-label="Chess.com username" placeholder="Chess.com username"><button id="connect">Connect</button></div>':(cfg[k]?'':k=='google'&&!googleReady?'<p class="muted">Google sign-in is unavailable in this build. Use your local profile without any setup.</p>':'<button data-login="'+k+'">Sign in with '+labels[k]+'</button>')
+ let state=cfg[k]?'<div class="row"><span class="green">'+esc(cfg[k])+'</span><button class="push" data-unlink="'+k+'">Disconnect</button></div>':''
+ let permissions=[['Match','Use name to select my side'],['History','Include matches in My games']].map(([key,title])=>'<label><input type="checkbox" id="'+k+key+'" onchange="warn(this)" '+(cfg[k+key]!='off'?'checked ':'')+(!cfg[k]?'disabled':'')+'>'+title+'</label>').join('')
+ return '<section class="provider"><h3>'+labels[k]+'</h3><a target="_blank" rel="noreferrer" href="'+sites[k]+'">'+sites[k]+'</a><p>'+description+'</p>'+state+method+permissions+'</section>'
+ }).join('')
+ $('optchesscom').value=cfg.chesscom||''
+ $('connect').onclick=async()=>{
+  let name=$('optchesscom').value.trim()
+  if(!name||name.length>80)return $('authmsg').textContent='Enter a Chess.com username first.'
+  await storePrefs();accounts();$('authmsg').textContent='Username saved for local matching.'
+ }
+ for(let b of $('accounts').querySelectorAll('[data-login]'))b.onclick=async()=>{await storePrefs();await login(b.dataset.login)}
+ for(let b of $('accounts').querySelectorAll('[data-unlink]'))b.onclick=async()=>{
+  let k=b.dataset.unlink
+  if(!confirm('Disconnect '+labels[k]+' on this device? Your saved games will remain.'))return
+  if(k=='chesscom')$('optchesscom').value=''
+  await storePrefs({unlink:k});accounts();$('authmsg').textContent='Disconnected.'
+ }
+}
+function preferences(n=0){
+ stop();board();accounts()
+ for(let k of fields)$('opt'+k).value=cfg[k]||({side:'auto',depth:30000,speed:950,bar:'show',input:'both'}[k]||'')
+ $('authmsg').textContent=''
+ panel(n);$('settings').showModal()
+}
+async function storePrefs(o={}){
+ for(let k of fields)o[k]=$('opt'+k).value.trim()
+ for(let k of providers)for(let use of ['Match','History'])o[k+use]=$(k+use).checked?'on':'off'
+ cfg=await request('/settings',o)
 }
 async function applySettings(){
- let o={}
- for(let k of ['alias','chesscom','other','side','depth','speed','bar','input'])o[k]=$('opt'+k).value
- cfg=await request('/settings',o);$('depth').value=cfg.depth;$('settings').close();if(game)flip=!!perspective();render()
+ await storePrefs();$('depth').value=cfg.depth;$('settings').close()
+ if(game)flip=!!perspective()
+ if(training){board();return}
+ render()
 }
 async function login(provider){try{location.assign((await request('/auth',{provider})).url)}catch(e){$('authmsg').textContent=e.message}}
-async function unlink(k){cfg=await request('/settings',{unlink:k});preferences()}
 async function library(){
- stop();let a=await request('/library')
- $('saved').innerHTML=a.map(g=>'<button class="wide" onclick="loadGame(\''+g.key+'\')">'+g.players.map(p=>esc(p.name)).join(' vs ')+' · '+esc(g.result)+'<small>'+esc(g.tc)+'</small></button>').join('')||'No saved games yet.'
+ stop();let all=await request('/library')
+ function show(){
+ let names=namesFor('History')
+ let a=$('mine').checked?all.filter(g=>g.players.some(p=>names.includes(p.name.toLowerCase()))):all
+ $('saved').innerHTML=a.map(g=>'<button class="wide" onclick="loadGame(\''+g.key+'\')">'+g.players.map(p=>esc(p.name)).join(' vs ')+' · '+esc(g.result)+'<small>'+esc(g.tc)+'</small></button>').join('')||'No matching games. Check your accounts in Settings.'
+ }
+ $('mine').onchange=show;show()
  $('history').showModal()
 }
 async function loadGame(key){game=await request('/game/'+key);$('history').close();flip=!!perspective();go(0,0)}
@@ -498,7 +554,7 @@ async function poll(){
  }catch(e){$('err').textContent=e.message;openImport()}
  $('run').disabled=false;$('run').textContent='Analyze game'
 }
-async function init(){let d=await request('/init');pieces=d.pieces;sample=d.sample;$('logo').innerHTML=pieces.n;game=d.game;cfg=d.settings;$('depth').value=cfg.depth||30000;if(game)flip=!!perspective();render();if(location.hash=='#settings'){history.replaceState(null,'','/');preferences();return}
+async function init(){let d=await request('/init');pieces=d.pieces;sample=d.sample;$('logo').innerHTML=pieces.n;game=d.game;googleReady=d.googleReady;cfg=d.settings;$('depth').value=cfg.depth||30000;if(game)flip=!!perspective();render();if(location.hash=='#settings'){window.history.replaceState(null,'','/');preferences(1);return}
  if(d.busy||!game)openImport();if(d.busy)poll()}
 init()
 </script></html>"""
@@ -531,7 +587,7 @@ pending={}
 def auth_start(provider):
     google=provider=='google'
     if provider not in ('google','lichess'): raise ValueError('Unknown provider')
-    if google and not GOOGLE.exists(): raise ValueError('Save Google Desktop OAuth client JSON as ~/.knightnote/google-desktop.json first.')
+    if google and not GOOGLE.is_file(): raise ValueError('Google sign-in unavailable. Use a local profile or Lichess.')
     client=json.loads(GOOGLE.read_text())['installed'] if google else {'client_id':'knightnote-local'}
     nonce=secrets.token_urlsafe(32)
     verifier=secrets.token_urlsafe(48)
@@ -728,7 +784,7 @@ class Server(BaseHTTPRequestHandler):
         elif re.fullmatch('/game/[0-9a-f]{64}',self.path):
             f=HISTORY/(self.path[6:]+'.json')
             self.send(enrich(json.loads(f.read_text())) if f.exists() else dict(error='Review unavailable'))
-        elif self.path=='/init': self.send(dict(state,settings=settings(),pieces=pieces,sample=SAMPLE))
+        elif self.path=='/init': self.send(dict(state,googleReady=GOOGLE.is_file(),settings=settings(),pieces=pieces,sample=SAMPLE))
         elif self.path=='/state': self.send(state.copy())
         else: self.send_error(404)
     def do_POST(self):
@@ -749,7 +805,11 @@ class Server(BaseHTTPRequestHandler):
                     cfg=settings()
                     for key in ('alias','chesscom','other','side','depth','speed','bar','input'):
                         if key in req: cfg[key]=str(req[key])[:80]
-                    if req.get('unlink') in ('google','lichess'): cfg.pop(req['unlink'],None)
+                    for provider in ('google','lichess','chesscom'):
+                        for use in ('Match','History'):
+                            k=provider+use
+                            if req.get(k) in ('on','off'): cfg[k]=req[k]
+                    if req.get('unlink') in ('google','lichess','chesscom'): cfg.pop(req['unlink'],None)
                     save(CONFIG,cfg)
                 return self.send(cfg)
             n=req['n']
