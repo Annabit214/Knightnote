@@ -9,8 +9,8 @@ https://github.com/official-stockfish/Stockfish/tree/sf_19
 Accuracy adapted from lichess.org/page/accuracy. Independent estimates.
 Local data: ~/.knightnote/reviews and settings.json, plus engine cache and
 last.json under ~/Library/Caches/Knightnote (macOS) or ~/.cache/Knightnote.
-Optional sign-in: Lichess PKCE, or save your own Google Desktop OAuth
-client configuration in ~/.knightnote/google-desktop.json. Never commit it.
+Optional Lichess sign-in via PKCE. Games caches public archives in
+~/.knightnote/games.sqlite3. Google sign-in is planned.
 Sign-in identifies a profile only. No tokens saved. No remote PGN uploads.
 Calibration: aggregate bins from the first 40 MiB of database.lichess.org
 standard January 2025 (CC0), games with evals, >=25 annotated plies and
@@ -224,10 +224,19 @@ i svg,.sq i svg{width:80%;height:80%;position:static;filter:none}
 @media(max-width:480px){.logo{display:none}header>div{flex-wrap:wrap}.brand{font-size:16px}.person{font-size:14px}}
 #board{touch-action:none;user-select:none;-webkit-user-select:none}.sq{cursor:pointer}.sq>*{pointer-events:none}.sq.chosen{box-shadow:inset 0 0 0 4px #3c7344;background:#bad771}.sq.target:after{position:absolute;content:'';inset:35%;border-radius:100%;background:#284a3277}.sq.target:has(svg):after{inset:2%;background:none;box-shadow:inset 0 0 0 5px #284a3277}.ghost{position:fixed;transform:translate(-50%,-50%);pointer-events:none;z-index:40;filter:drop-shadow(0 6px 5px #1116)}
 #settings{max-height:90vh}#settings .tabs{margin:6px 0 14px;padding:0}#settings .tabs button{font-size:13px;white-space:nowrap}#settings .provider{padding:14px;border-radius:12px;background:#191d1b;margin:12px 0}#settings .provider p{font-size:13px;margin:7px 0}#settings a{color:var(--lime);font-size:13px}#settings .provider label{display:flex;gap:8px;align-items:center;font-size:13px}#settings input[type=checkbox]{width:16px;height:16px;accent-color:var(--lime);margin:0;flex:none}#settings button.wide{position:sticky;bottom:0;margin-top:10px}#mine{accent-color:var(--lime)}
+#games{width:min(960px,96vw);height:min(840px,92vh);padding:20px 24px}#games[open]{display:flex;flex-direction:column}#games .tabs{padding:0}#games .tabs button{overflow-wrap:anywhere}#games .filters{margin:14px 0}#games select{width:auto;margin:0}#games input{min-width:120px}#gRows{overflow:auto;flex:1;scrollbar-gutter:stable}#games .footer{border-top:1px solid var(--line);padding-top:12px}#gPage{white-space:nowrap}
+.gameRow{display:grid;grid-template-columns:108px minmax(0,1fr) 155px 98px;align-items:center;gap:24px;padding:16px 10px 16px 0;border-top:1px solid var(--line)}
+.miniBoard{width:100%;aspect-ratio:1;display:grid;grid-template-columns:repeat(8,1fr);grid-template-rows:repeat(8,1fr);border-radius:6px;overflow:hidden;background:#b3c2cd}.miniBoard span{min-width:0;min-height:0}.miniBoard svg{width:100%;height:100%}.slate{background:#617487}.match .row{padding:3px 0;font-size:16px;gap:6px}.match b:first-of-type{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.gameMeta,.gameWhen{font-size:13px;color:var(--soft);line-height:1.7}.gameMeta{border-top:1px solid var(--line);margin-top:8px;padding-top:6px;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}.Win{color:var(--lime)}.Loss{color:#ff907e}.Draw{color:#eee}.gameRow button{color:var(--lime)}
+@media(max-width:760px){#games{padding:12px}.gameRow{grid-template-columns:76px minmax(0,1fr);gap:8px}.gameWhen{grid-column:2;grid-row:2}.gameRow button{grid-column:1;grid-row:2;padding:8px 3px}.match .row{font-size:14px}.gameMeta{font-size:11px}header>div{flex-wrap:wrap}#games select{max-width:44%}}
 </style>
-<header><div><span class="logo" id="logo"></span><span class="brand">Knight<b>note</b></span><span class="push"></span><span class="engine">Stockfish 19 · Local</span><button onclick="library()">History</button><button onclick="preferences()">Settings</button><button class="primary" onclick="openImport()">＋ New game</button></div></header>
+<header><div><span class="logo" id="logo"></span><span class="brand">Knight<b>note</b></span><span class="push"></span><span class="engine">Stockfish 19 · Local</span><button id="gamesBtn" hidden onclick="openGames()">Games</button><button onclick="library()">History</button><button onclick="preferences()">Settings</button><button class="primary" onclick="openImport()">＋ New game</button></div></header>
 <main><section><div class="person" id="topPlayer"></div><div id="stage"><div id="eval"></div><div id="board" aria-label="Chess position"></div></div><div class="person" id="bottomPlayer"></div><nav id="controls"></nav></section>
 <aside><div class="tabs" id="tabs"></div><div id="content"></div></aside></main>
+<dialog id="games"><div class="row"><h1>Games</h1><small id="gCount"></small><button class="push" onclick="$('games').close()" aria-label="Close games">✕</button></div>
+<div class="tabs" id="gTabs"></div>
+<div class="row wrap filters"><input id="gSearch" placeholder="Player or opening" oninput="filterGames()"><select id="gOutcome" aria-label="Result" onchange="filterGames()"><option value="">All results</option><option value="win">Wins</option><option value="loss">Losses</option><option value="draw">Draws</option></select><select id="gOrder" aria-label="Sort" onchange="filterGames()"><option value="new">Latest first</option><option value="old">Oldest first</option></select><button id="gRefresh" onclick="fetchGames({refresh:true})">↻ Refresh</button></div>
+<div id="gRows"></div>
+<div class="row footer"><small id="gStatus" role="status"></small><button class="push" id="gPrev" onclick="shelfPage--;fetchGames()">‹</button><span id="gPage"></span><button id="gNext" onclick="shelfPage++;fetchGames()">›</button></div></dialog>
 <dialog id="history"><div class="row"><h2>Game history</h2><button class="push" onclick="$('history').close()">✕</button></div><p>Saved on this computer</p><label class="row"><input type="checkbox" style="flex:none;width:auto" id="mine">My games only</label><button onclick="if(game)exportPGN()">Export current PGN</button><div id="saved"></div></dialog>
 <dialog id="settings"><div class="row"><h1>Settings</h1><button class="push" onclick="$('settings').close()">✕</button></div>
 <div class="tabs"><button id="pref0" onclick="panel(0)">General</button><button id="pref1" onclick="panel(1)">Accounts</button><button id="pref2" onclick="panel(2)">Report a bug</button></div><div id="panel0"><p><a style="color:var(--lime)" href="/">Knightnote</a> · Drag this link to your bookmarks bar.</p><h3>Local profile</h3><p class="muted">Match player names in your PGNs. Reviews are shared by this computer’s OS account.</p>
@@ -236,7 +245,7 @@ i svg,.sq i svg{width:80%;height:80%;position:static;filter:none}
 <label>Default search<select id="optdepth"><option value="6000">Quick</option><option value="30000">Balanced</option><option value="150000">Deep</option></select></label>
 <label>Move pieces<select id="optinput"><option value="both">Click or drag</option><option value="click">Click then click</option><option value="drag">Drag only</option></select></label><label>Playback<select id="optspeed"><option value="1800">Slow</option><option value="950">Normal</option><option value="450">Fast</option></select></label>
 <label>Evaluation bar<select id="optbar"><option value="show">Show</option><option value="hide">Hide</option></select></label>
-</div><div hidden id="panel1"><h3>Connected accounts</h3><p class="muted">These permissions control local name matching. They do not change website permissions. Games are never uploaded. Connecting or disconnecting saves settings immediately.</p><p class="green" id="authmsg" role="status"></p><div id="accounts"></div></div>
+</div><div hidden id="panel1"><h3>Connected accounts</h3><p class="muted">Accounts and cached games stay in ~/.knightnote across updates. Games requests the public archive from the selected site when downloads are enabled. They do not change website permissions. Games are never uploaded. Connecting or disconnecting saves settings immediately.</p><p class="green" id="authmsg" role="status"></p><div id="accounts"></div></div>
 <div hidden id="panel2"><h3>Bug report center</h3><p>Check for an existing issue or open a draft on GitHub. Reports are public once submitted. Leave out player names, PGNs, passwords and personal details.</p>
 <p><a target="_blank" rel="noreferrer" href="https://github.com/Annabit214/Knightnote/issues">Browse known issues ↗</a></p>
 <p><a target="_blank" rel="noreferrer" href="https://github.com/Annabit214/Knightnote/issues/new?title=Bug%3A%20&amp;body=What%20happened%3F%0A%0ASteps%20to%20reproduce%0A1.%20%0A%0AExpected%20result%0A%0AOperating%20system%20and%20browser%0A">Open bug report draft ↗</a></p>
@@ -336,15 +345,17 @@ function panel(n){
  $('settings').scrollTop=0
 }
 function warn(box){
+ if(box.id.endsWith('Sync')){if(!confirm(box.checked?'Send this username to the chess site to fetch public games?':'Stop fetching public games? Cached copies will stay on this Mac.'))box.checked=!box.checked;return}
  let msg=box.checked?'Allow this profile to identify matching player names in local history?':'This account will no longer select your side automatically. Existing reviews will stay on this device.'
  if((box.checked&&box.id.endsWith('History')||!box.checked&&box.id.endsWith('Match'))&&!confirm(msg))box.checked=!box.checked
 }
 function accounts(){
  $('accounts').innerHTML=providers.map(k=>{
+ if(k=='google')return '<section class="provider"><h3>Google</h3><a href="https://accounts.google.com" target="_blank" rel="noreferrer">https://accounts.google.com</a><p>Coming soon</p></section>'
  let description=k=='chesscom'?'Connect by username matching only. No password, sign-in verification or access to your Chess.com account.':k=='lichess'?'Lichess sign-in reads your username once. No token is saved.':'Google sign-in reads your profile name once. No token is saved.'
  let method=k=='chesscom'?'<div class="row"><input id="optchesscom" aria-label="Chess.com username" placeholder="Chess.com username"><button id="connect">Connect</button></div>':(cfg[k]?'':k=='google'&&!googleReady?'<p class="muted">Google sign-in is unavailable in this build. Use your local profile without any setup.</p>':'<button data-login="'+k+'">Sign in with '+labels[k]+'</button>')
  let state=cfg[k]?'<div class="row"><span class="green">'+esc(cfg[k])+'</span><button class="push" data-unlink="'+k+'">Disconnect</button></div>':''
- let permissions=[['Match','Use name to select my side'],['History','Include matches in My games']].map(([key,title])=>'<label><input type="checkbox" id="'+k+key+'" onchange="warn(this)" '+(cfg[k+key]!='off'?'checked ':'')+(!cfg[k]?'disabled':'')+'>'+title+'</label>').join('')
+ let permissions=[['Match','Use name to select my side'],['History','Include matches in My games'],['Sync','Download public games when opening Games']].map(([key,title])=>'<label><input type="checkbox" id="'+k+key+'" onchange="warn(this)" '+(cfg[k+key]!='off'?'checked ':'')+(!cfg[k]?'disabled':'')+'>'+title+'</label>').join('')
  return '<section class="provider"><h3>'+labels[k]+'</h3><a target="_blank" rel="noreferrer" href="'+sites[k]+'">'+sites[k]+'</a><p>'+description+'</p>'+state+method+permissions+'</section>'
  }).join('')
  $('optchesscom').value=cfg.chesscom||''
@@ -369,8 +380,8 @@ function preferences(n=0){
 }
 async function storePrefs(o={}){
  for(let k of fields)o[k]=$('opt'+k).value.trim()
- for(let k of providers)for(let use of ['Match','History'])o[k+use]=$(k+use).checked?'on':'off'
- cfg=await request('/settings',o)
+ for(let k of ['chesscom','lichess'])for(let use of ['Match','History','Sync'])o[k+use]=$(k+use).checked?'on':'off'
+ cfg=await request('/settings',o);updateGames()
 }
 async function applySettings(){
  await storePrefs();$('depth').value=cfg.depth;$('settings').close()
@@ -379,6 +390,66 @@ async function applySettings(){
  render()
 }
 async function login(provider){try{location.assign((await request('/auth',{provider})).url)}catch(e){$('authmsg').textContent=e.message}}
+let shelfKey='',shelfPage=0,shelfTicket=0,shelfTimer
+const connected=()=>['chesscom','lichess'].filter(k=>cfg[k])
+function updateGames(){ $('gamesBtn').hidden=!connected().length }
+function openGames(){
+ stop()
+ let keys=connected()
+ if(!keys.length)return preferences(1)
+ $('games').showModal()
+ switchShelf(keys.includes(shelfKey)?shelfKey:keys[0])
+}
+function switchShelf(k){
+ shelfKey=k;shelfPage=0
+ $('gSearch').value='';$('gOutcome').value='';$('gOrder').value='new'
+ $('gTabs').innerHTML=connected().map(p=>'<button class="'+(p==k?'on':'')+'" onclick="switchShelf(\''+p+'\')">'+labels[p]+' · '+esc(cfg[p])+'</button>').join('')
+ $('gRows').innerHTML='';$('gStatus').textContent='Loading games…'
+ fetchGames({open:true})
+}
+function mini(fen){
+ let cells=fen.replaceAll('/','').replace(/[1-8]/g,n=>' '.repeat(+n))
+ return cells.length==64?'<div class="miniBoard">'+[...cells].map((p,i)=>'<span class="'+((i+(i>>3))%2?'slate':'')+'">'+(pieces[p]||'')+'</span>').join('')+'</div>':'<div class="miniBoard"></div>'
+}
+function clockLabel(tc){
+ let parts=tc.split('+'),s=+parts[0]
+ if(!s)return esc(tc)
+ return (s%60?s+'s':s/60+' min')+(+parts[1]?' + '+Number(parts[1])+'s':'')
+}
+function gameRow(g,i){
+ let side=g.players[1][0].toLowerCase()==cfg[shelfKey].toLowerCase()?1:0
+ let result=g.result=='1-0'?[1,0]:g.result=='0-1'?[0,1]:g.result=='1/2-1/2'?['½','½']:['–','–']
+ let win=result[side]===1?'Win':result[side]===0?'Loss':result[side]=='½'?'Draw':'Other'
+ let date=new Date(g.stamp*1000).toLocaleDateString(undefined,{year:'numeric',month:'short',day:'numeric'})
+ let reason=({win:'Win',resigned:'Resignation',resign:'Resignation',checkmated:'Checkmate',mate:'Checkmate',timeout:'Time',outoftime:'Time',agreed:'Agreed draw',repetition:'Repetition',insufficient:'Insufficient material'})[g.reason]||g.reason
+ return '<article class="gameRow">'+mini(g.end)+'<div class="gameInfo"><div class="match">'+g.players.map(([name,elo],j)=>'<div class="row"><span class="dot '+(j?'black':'')+'"></span><b>'+esc(name)+'</b><small>'+esc(elo)+'</small><b class="push">'+result[j]+'</b></div>').join('')+'</div><div class="gameMeta">'+esc(g.opening)+' · '+g.moves+' moves · '+esc(reason)+'</div></div><div class="gameWhen"><b class="'+win+'">'+win+'</b> · '+clockLabel(g.tc)+'<br>'+date+'</div><button data-game="'+i+'" '+(g.valid?'':'disabled title="Only standard chess games can be reviewed"')+'>'+(g.valid?'Review':'View only')+'</button></article>'
+}
+async function fetchGames(opts={}){
+ clearTimeout(shelfTimer)
+ let ticket=++shelfTicket
+ try{
+ let d=await request('/games',{provider:shelfKey,page:shelfPage,search:$('gSearch').value,result:$('gOutcome').value,oldest:$('gOrder').value=='old',...opts})
+ if(ticket!=shelfTicket||!$('games').open)return
+ shelfPage=d.page
+ $('gStatus').textContent=d.status
+ $('gRefresh').disabled=d.busy||!d.enabled
+ $('gCount').textContent=d.count.toLocaleString()+' games'
+ $('gPage').textContent=(d.page+1)+' / '+Math.max(1,Math.ceil(d.count/20))
+ $('gPrev').disabled=!d.page;$('gNext').disabled=d.count<=(d.page+1)*20
+ $('gRows').innerHTML=d.games.map(gameRow).join('')||'<p style="padding:25px">'+(d.busy?'Downloading public games…':'No matching games in this archive.')+'</p>'
+ if(!opts.poll)$('gRows').scrollTop=0
+ for(let b of $('gRows').querySelectorAll('[data-game]'))b.onclick=async()=>{
+  let key=shelfKey
+  try{
+   let item=await request('/games',{provider:key,id:d.games[+b.dataset.game].id})
+   if(key!=shelfKey||!$('games').open)return
+   $('games').close();$('pgn').value=item.raw;openImport();await analyze()
+  }catch(e){$('gStatus').textContent=e.message}
+ }
+ if(d.busy)shelfTimer=setTimeout(()=>fetchGames({poll:true}),1600)
+ }catch(e){if(ticket==shelfTicket)$('gStatus').textContent=e.message}
+}
+function filterGames(){shelfPage=0;fetchGames()}
 async function library(){
  stop();let all=await request('/library')
  function show(){
@@ -554,8 +625,8 @@ async function poll(){
  }catch(e){$('err').textContent=e.message;openImport()}
  $('run').disabled=false;$('run').textContent='Analyze game'
 }
-async function init(){let d=await request('/init');pieces=d.pieces;sample=d.sample;$('logo').innerHTML=pieces.n;game=d.game;googleReady=d.googleReady;cfg=d.settings;$('depth').value=cfg.depth||30000;if(game)flip=!!perspective();render();if(location.hash=='#settings'){window.history.replaceState(null,'','/');preferences(1);return}
- if(d.busy||!game)openImport();if(d.busy)poll()}
+async function init(){let d=await request('/init');pieces=d.pieces;sample=d.sample;$('logo').innerHTML=pieces.n;game=d.game;googleReady=d.googleReady;cfg=d.settings;updateGames();$('depth').value=cfg.depth||30000;if(game)flip=!!perspective();render();if(location.hash=='#settings'){window.history.replaceState(null,'','/');preferences(1);return}
+ if(d.busy||(!game&&!connected().length))openImport();if(d.busy)poll()}
 init()
 </script></html>"""
 
@@ -586,7 +657,7 @@ def library():
 pending={}
 def auth_start(provider):
     google=provider=='google'
-    if provider not in ('google','lichess'): raise ValueError('Unknown provider')
+    if provider!='lichess': raise ValueError('Unknown provider')
     if google and not GOOGLE.is_file(): raise ValueError('Google sign-in unavailable. Use a local profile or Lichess.')
     client=json.loads(GOOGLE.read_text())['installed'] if google else {'client_id':'knightnote-local'}
     nonce=secrets.token_urlsafe(32)
@@ -756,6 +827,142 @@ def variation(req):
         return r
     finally: branch_slot.release()
 
+# Public game downloads are separate from reviews and user preferences.
+import sqlite3, datetime, contextlib
+ARCHIVE=DATA/'games.sqlite3'
+@contextlib.contextmanager
+def database():
+    with contextlib.closing(sqlite3.connect(ARCHIVE,timeout=10)) as db:
+        with db: yield db
+with database() as db:
+    db.execute('CREATE TABLE IF NOT EXISTS games (account TEXT,id TEXT,stamp INTEGER,info TEXT,pgn TEXT,PRIMARY KEY(account,id))')
+    db.execute('CREATE INDEX IF NOT EXISTS dates ON games(account,stamp)')
+    db.execute('CREATE TABLE IF NOT EXISTS sync (account TEXT PRIMARY KEY,finished INTEGER)')
+jobs={}
+job_lock=threading.Lock()
+def account(provider):
+    cfg=settings()
+    if provider not in ('chesscom','lichess') or not cfg.get(provider): raise ValueError('Connect a chess account first.')
+    name=cfg[provider].strip().lower()
+    if not re.fullmatch(r'[a-z0-9_-]{1,80}',name): raise ValueError('Check the username in Settings.')
+    return provider+':'+name,name,cfg.get(provider+'Sync')!='off'
+
+def game_record(provider,x):
+    lichess=provider=='lichess'
+    pgn=x.get('pgn','')
+    h=dict(re.findall(r'^\[(\w+) "([^"]*)"\]',pgn,re.M))
+    players=x['players'] if lichess else x
+    def player(c):
+        obj=players.get(c.lower(),{})
+        return [obj.get('username') or obj.get('user',{}).get('name') or h.get(c,'Guest'),obj.get('rating') or h.get(c+'Elo','')]
+    variant=x.get('variant',x.get('rules','chess'))
+    normal=variant in ('standard','chess','fromPosition')
+    end=x.get('fen','').split(' ')[0]
+    opening=h.get('Opening') or x.get('opening',{}).get('name','')
+    moves=len(x.get('moves','').split())
+    valid=False
+    if pgn and normal:
+        try:
+            g=chess.pgn.read_game(io.StringIO(pgn))
+            if g and not g.errors and g.variations:
+                end=g.end().board().board_fen()
+                path='';moves=0
+                for node in g.mainline():
+                    moves+=1
+                    if moves<=32 and not opening:
+                        path=(path+' '+node.san()).strip()
+                        if path in BOOK and BOOK[path]!='Opening line':h['known']=BOOK[path].split(' · ')[-1]
+                valid=moves<=600
+        except (ValueError,IndexError,KeyError):pass
+    if not moves: moves=len(re.findall(r'\d+\.\s',pgn))*2
+    if not re.fullmatch('[prnbqkPRNBQK1-8/]+',end):end=''
+    result=h.get('Result','*')
+    if lichess:
+        stamp=x['createdAt']//1000
+        key=x['id']
+        if result=='*':result={'white':'1-0','black':'0-1'}.get(x.get('winner'),'1/2-1/2' if x.get('status') in ('draw','stalemate') else '*')
+        reason=x.get('status','')
+    else:
+        stamp=x['end_time']
+        key=x.get('uuid') or x['url']
+        reason=next((x[c]['result'] for c in ('white','black') if x[c]['result']!='win'),'')
+    info=dict(id=key,players=[player('White'),player('Black')],end=end,opening=opening or h.get('known') or h.get('ECO') or variant,
+              moves=(moves+1)//2,result=result,reason=reason,tc=x.get('time_control') or h.get('TimeControl','?'),valid=valid,stamp=stamp)
+    return key,stamp,json.dumps(info),pgn
+
+def remote(url,accept='application/json'):
+    headers={'User-Agent':'Knightnote/0.4 (+https://github.com/Annabit214/Knightnote)','Accept':accept}
+    return urllib.request.urlopen(urllib.request.Request(url,headers=headers),timeout=45)
+
+def sync_games(provider,key,name,last):
+    job=jobs[key]
+    def batch(records):
+        if account(provider)!=(key,name,True): raise ValueError('Sync stopped. Check connection settings.')
+        with database() as db:
+            db.executemany('INSERT OR REPLACE INTO games VALUES(?,?,?,?,?)',[(key,*r) for r in records])
+    try:
+        if provider=='chesscom':
+            root='https://api.chess.com/pub/player/'+name+'/games/'
+            with remote(root+'archives') as resp: urls=json.load(resp)['archives']
+            for i,url in enumerate(reversed(urls)):
+                if not re.fullmatch(re.escape(root)+r'\d{4}/\d{2}',url.lower()):raise ValueError('Unexpected archive address.')
+                if last and url[-7:]<time.strftime('%Y/%m',time.gmtime(last-86400*2)):continue
+                job['status']=f'Loading {url[-7:]} · {i+1} of {len(urls)}'
+                with remote(url) as resp: records=json.load(resp)['games']
+                batch([game_record(provider,x) for x in records])
+        else:
+            url='https://lichess.org/api/games/user/'+name+'?pgnInJson=true&opening=true&clocks=true&evals=false'
+            if last:url+='&since='+str((last-172800)*1000)
+            with remote(url,'application/x-ndjson') as resp:
+                buf=[]
+                for line in resp:
+                    if not line.strip():continue
+                    x=json.loads(line)
+                    if x.get('status') in ('created','started'):continue
+                    buf.append(game_record(provider,x))
+                    if len(buf)>=25:batch(buf);buf=[]
+                batch(buf)
+        with database() as db:db.execute('INSERT OR REPLACE INTO sync VALUES(?,?)',(key,int(time.time())))
+        job['status']='Up to date'
+    except urllib.error.HTTPError as ex:
+        job['status']={429:'Rate limited. Wait a minute before refreshing.',404:'Archive unavailable. Check the username or try later.'}.get(ex.code,'Provider returned HTTP '+str(ex.code))
+    except Exception as ex:job['status']='Sync interrupted. Saved games are available. Retry with Refresh.'
+    finally:job['busy']=False
+
+def games_api(req):
+    provider=req['provider']
+    key,name,enabled=account(provider)
+    with database() as db:
+        if 'id' in req:
+            row=db.execute('SELECT pgn FROM games WHERE account=? AND id=?',(key,req['id'])).fetchone()
+            if not row:raise ValueError('Game not found.')
+            return dict(raw=row[0])
+        last=db.execute('SELECT finished FROM sync WHERE account=?',(key,)).fetchone()
+        with job_lock:
+            job=jobs.get(key,{})
+            if enabled and not job.get('busy') and (req.get('refresh') or (req.get('open') and not job and not last)):
+                job=jobs[key]=dict(busy=True,status='Fetching public games…')
+                threading.Thread(target=sync_games,args=(provider,key,name,0 if req.get('full') or not last else last[0]),daemon=True).start()
+        query=' FROM games WHERE account=?'
+        args=[key]
+        phrase=str(req.get('search','')).strip().lower()[:80]
+        if phrase:
+            query+=" AND (instr(lower(json_extract(info,'$.players')),?) OR instr(lower(json_extract(info,'$.opening')),?))"
+            args.extend([phrase,phrase])
+        result=req.get('result')
+        if result in ('win','loss','draw'):
+            query+=" AND json_extract(info,'$.result')="
+            if result=='draw':query+="'1/2-1/2'"
+            else:
+                query+="CASE WHEN lower(json_extract(info,'$.players[0][0]'))=? THEN ? ELSE ? END"
+                args+=[name]+(['1-0','0-1'] if result=='win' else ['0-1','1-0'])
+        count=db.execute('SELECT count(*)'+query,args).fetchone()[0]
+        page=max(0,min(int(req.get('page',0)),(count-1)//20))
+        order='ASC' if req.get('oldest') else 'DESC'
+        records=db.execute('SELECT info'+query+' ORDER BY stamp '+order+',id LIMIT 20 OFFSET ?',args+[page*20])
+        return dict(games=[json.loads(r[0]) for r in records],count=count,page=page,enabled=enabled,busy=job.get('busy',False),
+                    status=job.get('status') or ('Saved locally' if last else 'Ready') if enabled else 'Public downloads off · cached games only')
+
 class Server(BaseHTTPRequestHandler):
     def log_message(self,*args): pass
     def valid(self):
@@ -793,11 +1000,12 @@ class Server(BaseHTTPRequestHandler):
             self.send({})
             threading.Thread(target=self.server.shutdown).start()
             return
-        if self.path not in ('/analyze','/settings','/auth','/variation'): return self.send_error(404)
+        if self.path not in ('/analyze','/settings','/auth','/variation','/games'): return self.send_error(404)
         try:
             size=int(self.headers['Content-Length'])
             if not 0<size<=500000: raise ValueError('Choose a single game under 500 KB.')
             req=json.loads(self.rfile.read(size))
+            if self.path=='/games':return self.send(games_api(req))
             if self.path=='/variation': return self.send(variation(req))
             if self.path=='/auth': return self.send(dict(url=auth_start(req['provider'])))
             if self.path=='/settings':
@@ -806,7 +1014,7 @@ class Server(BaseHTTPRequestHandler):
                     for key in ('alias','chesscom','other','side','depth','speed','bar','input'):
                         if key in req: cfg[key]=str(req[key])[:80]
                     for provider in ('google','lichess','chesscom'):
-                        for use in ('Match','History'):
+                        for use in ('Match','History','Sync'):
                             k=provider+use
                             if req.get(k) in ('on','off'): cfg[k]=req[k]
                     if req.get('unlink') in ('google','lichess','chesscom'): cfg.pop(req['unlink'],None)
