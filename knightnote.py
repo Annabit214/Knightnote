@@ -162,11 +162,12 @@ def classify(b,m,lines,after,book,previous):
     else: label=next(name for limit,name in [(2,'Excellent'),(5,'Good'),(10,'Inaccuracy'),(20,'Mistake'),(101,'Blunder')] if loss<limit)
     return label,round(loss,2),tactical,round(max(0,min(100,103.1668*math.exp(-.04354*loss)-3.1668)),1)
 
-def review(parsed,n,progress):
+def review(parsed,n,progress,prefix=None,prior=None):
     b,moves,data=parsed
     rows=[]
     opening=''
     path='' if b.fen()==chess.STARTING_FEN else '-'
+    if prefix is not None: path=prefix
     with chess.engine.SimpleEngine.popen_uci(str(ENGINE)) as engine:
         lines=search(engine,b,n)
         data.update(start=b.board_fen(),initial=lines[0][0],nodes=n)
@@ -176,7 +177,7 @@ def review(parsed,n,progress):
             san=b.san(m)
             path=(path+' '+san).strip()
             if path in BOOK and BOOK[path]!='Opening line': opening=BOOK[path]
-            phase='Endgame' if sum(VALUES[p.piece_type] for p in b.piece_map().values() if p.piece_type not in (1,6))<=20 else 'Opening' if i<20 and data['start']==chess.Board().board_fen() else 'Middlegame'
+            phase='Endgame' if sum(VALUES[p.piece_type] for p in b.piece_map().values() if p.piece_type not in (1,6))<=20 else 'Opening' if i+len(prior or [])<20 and not path.startswith('-') else 'Middlegame'
             r=dict(num=b.fullmove_number,side=int(not b.turn),san=san,uci=m.uci(),best=b.san(pv[0]),line=b.variation_san(pv[:6]),before=cp,phase=phase)
             r.update(extra(b,m,pv[0],lines),seconds=data['spent'][i])
             b.push(m)
@@ -184,7 +185,7 @@ def review(parsed,n,progress):
             after,reply,am=nxt[0]
             r.update(board=b.board_fen(),cp=after,mate=am,reply=b.variation_san(reply[:5]))
             b.pop()
-            label,loss,tactic,acc=classify(b,m,lines,after,path in BOOK,rows[-1]['loss'] if rows else 0)
+            label,loss,tactic,acc=classify(b,m,lines,after,path in BOOK,rows[-1]['loss'] if rows else prior[-1]['loss'] if prior else 0)
             r.update(label=label,loss=loss,tactic=tactic,acc=acc)
             rows.append(r)
             b.push(m)
@@ -221,6 +222,7 @@ i svg,.sq i svg{width:80%;height:80%;position:static;filter:none}
 @media(max-height:845px){#content{gap:6px;padding:9px 15px}.actions{bottom:-9px}.tabs button{padding:10px 0}.labels i{width:17px;height:17px}.mini .skill{padding:1px}.graph{height:54px}}
 @media(max-width:920px){main{display:block;width:min(95%,640px)}aside{height:auto;margin-top:12px}header>div{gap:6px}header button{padding:9px;font-size:12px}.brand{font-size:17px}.labels{row-gap:5px}.actions{bottom:0}#content{gap:10px}}
 @media(max-width:480px){.logo{display:none}header>div{flex-wrap:wrap}.brand{font-size:16px}.person{font-size:14px}}
+#board{touch-action:none;user-select:none;-webkit-user-select:none}.sq{cursor:pointer}.sq>*{pointer-events:none}.sq.chosen{box-shadow:inset 0 0 0 4px #3c7344;background:#bad771}.sq.target:after{position:absolute;content:'';inset:35%;border-radius:100%;background:#284a3277}.sq.target:has(svg):after{inset:2%;background:none;box-shadow:inset 0 0 0 5px #284a3277}.ghost{position:fixed;transform:translate(-50%,-50%);pointer-events:none;z-index:40;filter:drop-shadow(0 6px 5px #1116)}
 </style>
 <header><div><span class="logo" id="logo"></span><span class="brand">Knight<b>note</b></span><span class="push"></span><span class="engine">Stockfish 19 · Local</span><button onclick="library()">History</button><button onclick="preferences()">Settings</button><button class="primary" onclick="openImport()">＋ New game</button></div></header>
 <main><section><div class="person" id="topPlayer"></div><div id="stage"><div id="eval"></div><div id="board" aria-label="Chess position"></div></div><div class="person" id="bottomPlayer"></div><nav id="controls"></nav></section>
@@ -232,7 +234,7 @@ i svg,.sq i svg{width:80%;height:80%;position:static;filter:none}
 <div class="row wrap" id="accounts"></div><p class="muted" id="authmsg">Optional identity only. Google requires a Desktop OAuth client file. Usernames are unverified.</p>
 <label>Review perspective<select id="optside"><option value="auto">Match my name, otherwise winner or White</option><option value="0">White</option><option value="1">Black</option></select></label>
 <label>Default search<select id="optdepth"><option value="6000">Quick</option><option value="30000">Balanced</option><option value="150000">Deep</option></select></label>
-<label>Playback<select id="optspeed"><option value="1800">Slow</option><option value="950">Normal</option><option value="450">Fast</option></select></label>
+<label>Move pieces<select id="optinput"><option value="both">Click or drag</option><option value="click">Click then click</option><option value="drag">Drag only</option></select></label><label>Playback<select id="optspeed"><option value="1800">Slow</option><option value="950">Normal</option><option value="450">Fast</option></select></label>
 <label>Evaluation bar<select id="optbar"><option value="show">Show</option><option value="hide">Hide</option></select></label>
 <button class="wide primary" onclick="applySettings()">Save settings</button></dialog>
 <dialog id="importer"><div class="row"><h1>New game</h1><button class="push" onclick="closeImport()">✕</button></div><p>Paste a PGN or type moves in chess notation.</p>
@@ -297,7 +299,7 @@ function explain(r){
  text+=why[r.label]
  if(r.label=='Great'&&r.second)text+=' '+r.second+' costs '+r.gap+' points of winning chances.'
  else if(r.loss>=2)text+=' This costs about '+Math.round(r.loss)+' percentage points of winning chances.'
- if(r.best!=r.san&&r.idea&&!r.idea.startsWith('moves the'))text+=' '+r.best+' '+r.idea+'.'
+ if(r.best!=r.san&&r.idea&&!r.idea.startsWith('moves the')&&r.idea!=r.detail)text+=' '+r.best+' '+r.idea+'.'
  return '<div class="note">'+text+'<br><b>Best line</b> '+r.line+(r.reply&&r.best!=r.san?'<br>After '+r.san+' · '+r.reply:'')+'</div><div class="muted">'+r.phase+' · '+r.acc+'% accuracy'+(r.seconds!=null?' · '+r.seconds+'s':'')+'<br>'+cohort(r)+'</div>'
 }
 function stats(){
@@ -315,13 +317,13 @@ function stats(){
 function coach(){return '<div style="margin:auto;text-align:center"><h1>AI</h1><p>Coming soon</p></div>'}
 async function preferences(){
  stop();board()
- for(let k of ['alias','chesscom','other','side','depth','speed','bar'])$('opt'+k).value=cfg[k]||({side:'auto',depth:30000,speed:950,bar:'show'}[k]||'')
+ for(let k of ['alias','chesscom','other','side','depth','speed','bar','input'])$('opt'+k).value=cfg[k]||({side:'auto',depth:30000,speed:950,bar:'show',input:'both'}[k]||'')
  $('accounts').innerHTML=['lichess','google'].map(k=>cfg[k]?'<button onclick="unlink(\''+k+'\')">'+esc(cfg[k])+' · Disconnect</button>':'<button onclick="login(\''+k+'\')">Sign in with '+(k=='google'?'Google':'Lichess')+'</button>').join('')
  $('settings').showModal()
 }
 async function applySettings(){
  let o={}
- for(let k of ['alias','chesscom','other','side','depth','speed','bar'])o[k]=$('opt'+k).value
+ for(let k of ['alias','chesscom','other','side','depth','speed','bar','input'])o[k]=$('opt'+k).value
  cfg=await request('/settings',o);$('depth').value=cfg.depth;$('settings').close();if(game)flip=!!perspective();render()
 }
 async function login(provider){try{location.assign((await request('/auth',{provider})).url)}catch(e){$('authmsg').textContent=e.message}}
@@ -334,7 +336,7 @@ async function library(){
 async function loadGame(key){game=await request('/game/'+key);$('history').close();flip=!!perspective();go(0,0)}
 const path=d=>'<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="'+d+'"/></svg>'
 function board(){
- let r=current(),s=r?.board||game?.start||'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR'
+ let r=displayed(),s=r?.board||game?.start||'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR'
  let c=r?.cp??game?.initial??0,bar=$('eval'),white=c>=0
  bar.hidden=cfg.bar=='hide'
  bar.innerHTML='<div style="'+(flip?'top':'bottom')+':0;height:'+chance(c)+'%"></div><span style="'+(white!=flip?'bottom':'top')+':5px;color:'+(white?'#151815':'white')+'">'+(r?.mate!=null?(r.mate?'M'+Math.abs(r.mate):'Mate'):(Math.abs(c)/100).toFixed(1))+'</span>'
@@ -343,22 +345,23 @@ function board(){
  if(flip)cells.reverse()
  $('board').innerHTML=cells.map((p,i)=>{
  let x=i%8,y=i>>3,f='abcdefgh'[flip?7-x:x],rank=flip?1+y:8-y,key=f+rank,end=r?.uci.slice(2,4)==key
- return '<div class="sq '+((x+y)%2?'dark ':'')+(end||r?.uci.slice(0,2)==key?'active':'')+'">'+(!x?'<small>'+rank+'</small>':'')+(y==7?'<small class="file">'+f+'</small>':'')+(pieces[p]||'')+(end?badge(r.label):'')+'</div>'
+ return '<div data-key="'+key+'" class="sq '+((x+y)%2?'dark ':'')+(end||r?.uci.slice(0,2)==key?'active':'')+'">'+(!x?'<small>'+rank+'</small>':'')+(y==7?'<small class="file">'+f+'</small>':'')+(pieces[p]||'')+(end?badge(r.label):'')+'</div>'
  }).join('')
  ;['topPlayer','bottomPlayer'].forEach((id,j)=>{
  let side=flip?j:1-j,p=game?.players[side],result=game?.result,win=result==(side?'0-1':'1-0')
  $(id).innerHTML='<span class="avatar">'+pieces[side?'k':'K']+'</span>'+esc(p?.name||sideName(side))+' <small>'+esc(p?.elo||'')+'</small>'+(result&&result!='*'?'<span class="push result '+(win?'won':'')+'">'+(win?'1':result=='1/2-1/2'?'½':'0')+'</span>':'')
  })
  let paths=['M6 5v14M18 5l-7 7 7 7','M15 5l-7 7 7 7',timer?'M8 5v14M16 5v14':'M7 4l12 8-12 8z','M9 5l7 7-7 7','M18 5v14M6 5l7 7-7 7','M4 8h16l-4-4M20 16H4l4 4']
- $('controls').innerHTML='<span id="pos">'+(r?num(r):'Start')+'</span>'+paths.map((d,i)=>'<button title="'+['Start','Previous','Play / pause','Next','End','Flip board'][i]+'" onclick="control('+i+')" '+((i<2&&!at||i>2&&i<5&&at==rows().length)?'disabled':'')+'>'+path(d)+'</button>').join('')
+ $('controls').innerHTML='<span id="pos">'+(r?num(r):'Start')+'</span>'+paths.map((d,i)=>'<button title="'+['Start','Previous','Play / pause','Next','End','Flip board'][i]+'" onclick="control('+i+')" '+((i<2&&!at&&!branch.length||i>2&&i<5&&at==rows().length)?'disabled':'')+'>'+path(d)+'</button>').join('')
 }
 function stop(){clearInterval(timer);timer=null}
 function control(i){
- if(i==5){flip=!flip;board();return}
- if(i==2){if(timer)stop();else{if(at==rows().length)at=0;timer=setInterval(()=>{if(++at>=rows().length)stop();render()},+cfg.speed||950)}render();return}
+ if(i==5){flip=!flip;selected='';board();return}
+ if(branch.length&&i==1){undoLine();return}
+ if(i==2){resetPlay();if(timer)stop();else{if(at==rows().length)at=0;timer=setInterval(()=>{if(++at>=rows().length)stop();render()},+cfg.speed||950)}render();return}
  go([0,at-1,0,at+1,rows().length][i])
 }
-function go(n,t=tab){stop();at=Math.max(0,Math.min(n,rows().length));tab=t;render()}
+function go(n,t=tab){stop();resetPlay();at=Math.max(0,Math.min(n,rows().length));tab=t;render()}
 document.onkeydown=e=>{if(document.querySelector('dialog[open]')||e.target.tagName=='INPUT')return
  if(['ArrowLeft','ArrowRight','Home','End'].includes(e.key)){e.preventDefault();control({ArrowLeft:1,ArrowRight:3,Home:0,End:4}[e.key])}}
 function graph(){
@@ -378,18 +381,88 @@ function moves(){
  if(x.side||i==rows().length-1)list+='</div>'})
  return graph()+(r?'<h2 class="row">'+badge(r.label)+num(r)+' · '+r.label+'<small class="push">'+score(r.before)+' → '+score(r.cp)+'</small></h2>'+explain(r):'<h2>Starting position</h2>')+'<div class="moves">'+list+'</div><div class="row actions"><button onclick="retry()">Practice</button><button class="primary" onclick="nextError()">Next slip →</button></div>'
 }
+let branch=[],training=null,selected='',drag=null,busy=false,version=0
+const displayed=()=>branch.at(-1)||current()
+const legal=()=>displayed()?.next||rows()[0]?.choices||[]
+function selectSquare(key){
+ selected=key
+ for(let sq of $('board').children){
+  sq.classList.toggle('chosen',sq.dataset.key==key)
+  sq.classList.toggle('target',!!key&&legal().some(m=>m.startsWith(key+sq.dataset.key)))
+ }
+}
+function cancelDrag(){drag?.ghost?.remove();drag=null}
+$('board').onpointerdown=e=>{
+ if(!game||busy||e.button!==0||drag)return
+ let sq=e.target.closest('.sq');if(!sq)return
+ stop();e.preventDefault()
+ let key=sq.dataset.key,source=legal().some(m=>m.startsWith(key))
+ if(selected&&cfg.input!='drag'&&legal().some(m=>m.startsWith(selected+key))){playMove(selected+key);return}
+ if(!source){selectSquare('');return}
+ let old=selected
+ selectSquare(key)
+ drag={sq,key,old,x:e.clientX,y:e.clientY,id:e.pointerId}
+ $('board').setPointerCapture(e.pointerId)
+}
+$('board').onpointermove=e=>{
+ if(!drag||drag.id!=e.pointerId||cfg.input=='click')return
+ if(!drag.ghost&&Math.hypot(e.clientX-drag.x,e.clientY-drag.y)>6){
+  let g=drag.ghost=drag.sq.querySelector('svg').cloneNode(true)
+  g.classList.add('ghost');g.style.width=g.style.height=drag.sq.clientWidth+'px';document.body.append(g)
+ }
+ if(drag.ghost){drag.ghost.style.left=e.clientX+'px';drag.ghost.style.top=e.clientY+'px'}
+}
+$('board').onpointercancel=()=>{cancelDrag();selectSquare('')}
+$('board').onpointerup=e=>{
+ if(!drag||drag.id!=e.pointerId)return
+ let {key,ghost,old}=drag
+ let end=document.elementFromPoint(e.clientX,e.clientY)?.closest('.sq')?.dataset.key
+ cancelDrag()
+ if(ghost&&end&&legal().some(m=>m.startsWith(key+end)))playMove(key+end)
+ else if(ghost||cfg.input=='drag'||old==key)selectSquare('')
+}
+function resetPlay(){cancelDrag();version++;branch=[];training=null;selected='';busy=false}
+async function playMove(move){
+ selectSquare('')
+ if(legal().some(m=>m.startsWith(move)&&m.length==5)&&move.length==4){
+  let pick=prompt('Promote to queen (q), rook (r), bishop (b) or knight (n)','q')?.toLowerCase()
+  if(!['q','r','b','n'].includes(pick))return
+  move+=pick
+ }
+ if(training){checkTry(move==training.solution);return}
+ if(busy)return
+ let ticket=++version
+ busy=true;tab=1;render()
+ try{
+  let r=await request('/variation',{raw:game.raw,at,line:[...branch.map(x=>x.uci),move],loss:[...rows().slice(0,at),...branch].slice(-2).map(x=>x.loss)})
+  if(ticket==version)branch.push(r)
+ }catch(e){if(ticket==version)alert(e.message)}
+ finally{if(ticket==version){busy=false;render()}}
+}
+function variationView(){
+ let r=branch.at(-1)
+ return '<h2>Explore a line</h2><p>From '+(current()?num(current()):'the start')+' · '+branch.map(num).join(' ')+'</p>'+
+ (r?'<h2 class="row">'+badge(r.label)+num(r)+' · '+r.label+'<small class="push">'+score(r.before)+' → '+score(r.cp)+'</small></h2>'+explain(r):'')+
+ '<p>'+(busy?'Stockfish is evaluating…':r?.terminal?'Game over · '+r.terminal:'Play another response on the board.')+'</p><small>30k nodes per position. Your saved game stays unchanged.</small><div class="row"><button onclick="undoLine()" '+(busy?'disabled':'')+'>Undo</button><button class="primary" onclick="go(at,1)">Return to game</button></div>'
+}
+function undoLine(){if(!busy){branch.pop();render()}}
+function checkTry(correct){
+ if(correct){let t=training;go(at+1,1);$('content').insertAdjacentHTML('afterbegin','<b class="green">Correct! '+t.best+' was the top choice.</b>')}
+ else $('hint').textContent='That was a legal alternative, but not Stockfish’s first choice. '+training.hint
+}
 function retry(){
- let a=rows().filter(r=>r.side==perspective()&&r.loss>=5)
+ let a=rows().filter(r=>r.side==perspective()&&r.loss>=5&&!r.forced)
  let target=current()?.loss>=5?current():a.length?worst(a):worst(rows())
  let index=rows().indexOf(target)
- go(index,1)
- $('content').innerHTML='<h2>Find the best move</h2><p>'+sideName(target.side)+' to play · move '+target.num+'</p><form id="try" class="row"><input autocomplete="off" id="guess" placeholder="Enter notation, e.g. Nf3"><button class="primary">Check</button></form><p id="hint"></p><button id="reveal">Show review</button>'
- $('guess').focus()
+ go(index,1);training=target;flip=!!target.side;board()
+ $('content').innerHTML='<h2>Find the best move</h2><p>'+sideName(target.side)+' to play · move '+target.num+'</p><p>Play on the board or enter your answer below.</p><form id="try" class="row"><input autocomplete="off" id="guess" placeholder="Enter notation, e.g. Nf3"><button class="primary">Check</button></form><button id="giveHint">Get a hint</button><p id="hint"></p><button id="reveal">Show review</button>'
+ $('giveHint').onclick=()=>$('hint').textContent=target.hint
  $('reveal').onclick=()=>go(index+1,1)
  $('try').onsubmit=e=>{
  e.preventDefault()
  const clean=s=>s.trim().replace(/[+#]/g,'').replaceAll('0','O')
- $('hint').textContent=clean($('guess').value)==clean(target.best)?'Correct! '+target.line:target.hint
+ if(clean($('guess').value)==clean(target.best))checkTry(true)
+ else $('hint').textContent=target.hint
  }
 }
 function exportPGN(){
@@ -398,10 +471,10 @@ function exportPGN(){
 function nextError(){let a=rows().findIndex((r,i)=>i>=at&&r.loss>=5);if(a<0)a=rows().findIndex(r=>r.loss>=5);if(a<0)a=rows().indexOf(worst(rows()));go(a+1,1)}
 function worst(a){return a.reduce((x,y)=>x.loss>y.loss?x:y)}
 function render(){
- board()
+ selected='';board()
  $('tabs').innerHTML=['Overview','Moves','Stats','AI'].map((x,i)=>'<button class="'+(tab==i?'on':'')+'" onclick="go(at,'+i+')">'+x+'</button>').join('')
  if(!game){$('content').innerHTML='<h1>Review a game</h1><p>Import your moves to begin.</p><button class="primary" onclick="openImport()">New game</button>';return}
- $('content').innerHTML=[overview,moves,stats,coach][tab]()
+ $('content').innerHTML=busy||branch.length?variationView():[overview,moves,stats,coach][tab]()
  let el=document.querySelector('.selected');if(el)el.parentNode.parentNode.scrollTop=el.parentNode.offsetTop-el.parentNode.parentNode.offsetTop-80
  if(tab!=1)$('content').scrollTop=0
 }
@@ -533,7 +606,7 @@ def annotate(b,r,prior,tc):
     duration=int(control[1])+40*int(control[2] or 0) if control else 0
     prev=prior[-2]['loss'] if len(prior)>=2 else 0
     sec=r.get('seconds')
-    r.update(elo=None,forced=forced,fen=b.fen(),choices=[a.uci() for a in b.legal_moves] if not b.is_game_over() else [])
+    r.update(solution=best.uci(),elo=None,forced=forced,fen=b.fen(),choices=[a.uci() for a in b.legal_moves] if not b.is_game_over() else [])
     if not forced and r['label']!='Book' and r['phase']!='Opening' and len(prior)>=20 and duration>=180:
         f=factors(r['san'],r['side'],p,q,len(prior),prev,sec,duration)
         estimate=sum(x*y for x,y in zip(f,COEFS[int(sec is not None)]))
@@ -549,7 +622,22 @@ def annotate(b,r,prior,tc):
     elif r['phase']=='Endgame': hint='Compare king activity and pawn races. Count how many moves each side needs to promote.'
     elif r['phase']=='Opening': hint='Which pieces still need development? Look for a way to fight for the center without leaving your king exposed.'
     else: hint='Imagine passing a turn. What would your opponent attack? Look for a way to meet that threat while improving your position.'
+    quiet=not b.gives_check(best) and not b.is_capture(best) and not b.is_check()
+    def exposed():
+        return {t for t in chess.scan_forward(b.occupied_co[side]) if b.piece_type_at(t)!=6 and b.is_attacked_by(not side,t) and not b.is_attacked_by(side,t)}
+    danger=exposed()
+    wing='queenside' if chess.square_file(best.to_square)<3 else 'kingside' if chess.square_file(best.to_square)>4 else 'center'
     b.push(best)
+    targets=[t for t in b.attacks(best.to_square) if b.color_at(t)==b.turn and b.piece_type_at(t)!=1]
+    if quiet:
+        if danger-exposed():
+            hint='One of your undefended units is under attack. Can you save it or add a defender?'
+        elif targets:
+            hint='Look for a move that gains time by threatening an enemy '+chess.piece_name(b.piece_type_at(targets[0]))+'.'
+        elif b.piece_type_at(best.to_square)==6 and abs(best.to_square-best.from_square)==2:
+            hint='Compare king safety and rook activity before you launch an attack.'
+        elif r['phase']!='Endgame':
+            hint='Look at the '+wing+'. Which move gives you more room or controls a useful entry square?'
     if b.is_checkmate(): hint='The enemy king has few escapes. Check every flight square before choosing a forcing move.'
     elif len([t for t in b.attacks(best.to_square) if b.color_at(t)==b.turn and b.piece_type_at(t)!=1])>=2:
         hint='Look for two valuable targets that can be attacked at the same time.'
@@ -585,6 +673,32 @@ def worker(parsed,n):
         state.update(game=enrich(result))
     except Exception as e: state.update(message=str(e))
     finally: state.update(busy=False)
+
+branch_slot=threading.BoundedSemaphore(1)
+def variation(req):
+    b,moves,data=parse(req['raw'])
+    index=req['at']
+    line=req['line']
+    if not 0<=index<=len(moves) or not 1<=len(line)<=100: raise ValueError('Variation limit reached.')
+    prior=[]
+    path='' if b.fen()==chess.STARTING_FEN else '-'
+    for m in moves[:index]+line[:-1]:
+        if isinstance(m,str):m=b.parse_uci(m)
+        if not m or b.is_game_over(): raise ValueError('Game over')
+        path=(path+' '+b.san(m)).strip()
+        b.push(m)
+        prior.append(dict(loss=0))
+    if b.is_game_over(): raise ValueError('Game over')
+    m=b.parse_uci(line[-1])
+    if not m: raise ValueError('Select a legal move.')
+    for row,loss in zip(reversed(prior),reversed(req.get('loss',[]))):row['loss']=max(0,min(100,float(loss)))
+    data['spent']=[None]
+    if not branch_slot.acquire(False): raise ValueError('Still evaluating. Try again in a moment.')
+    try:
+        r=review((b.copy(),[m],data),30000,lambda _:None,path,prior)['rows'][0]
+        annotate(b,r,prior,data['tc'])
+        return r
+    finally: branch_slot.release()
 
 class Server(BaseHTTPRequestHandler):
     def log_message(self,*args): pass
@@ -623,16 +737,17 @@ class Server(BaseHTTPRequestHandler):
             self.send({})
             threading.Thread(target=self.server.shutdown).start()
             return
-        if self.path not in ('/analyze','/settings','/auth'): return self.send_error(404)
+        if self.path not in ('/analyze','/settings','/auth','/variation'): return self.send_error(404)
         try:
             size=int(self.headers['Content-Length'])
             if not 0<size<=500000: raise ValueError('Choose a single game under 500 KB.')
             req=json.loads(self.rfile.read(size))
+            if self.path=='/variation': return self.send(variation(req))
             if self.path=='/auth': return self.send(dict(url=auth_start(req['provider'])))
             if self.path=='/settings':
                 with lock:
                     cfg=settings()
-                    for key in ('alias','chesscom','other','side','depth','speed','bar'):
+                    for key in ('alias','chesscom','other','side','depth','speed','bar','input'):
                         if key in req: cfg[key]=str(req[key])[:80]
                     if req.get('unlink') in ('google','lichess'): cfg.pop(req['unlink'],None)
                     save(CONFIG,cfg)
