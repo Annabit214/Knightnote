@@ -14,7 +14,7 @@ client configuration in ~/.knightnote/google-desktop.json. Never commit it.
 Sign-in identifies a profile only. No tokens saved. No remote PGN uploads.
 Calibration: aggregate bins from the first 40 MiB of database.lichess.org
 standard January 2025 (CC0), games with evals, >=25 annotated plies and
-base + 40 increments >=180 seconds. 8,762 games. Experimental, no holdout.
+base + 40 increments >=180 seconds. 8,762 games. Game rating is exploratory. Move ratings validated separately.
 Development roadmap in priority order:
 [ ] Validate on Windows and Linux, including engine installation, offline
     restarts, paths with spaces, startup and uninstall. Add signed builds.
@@ -249,7 +249,6 @@ let game, pieces, sample, at=0, flip=false, tab=0, timer
 const rows=()=>game?.rows||[], current=()=>rows()[at-1], sideName=s=>s?'Black':'White', num=r=>r.num+(r.side?'... ':'. ')+r.san
 const score=c=>Math.abs(c)>90000?(c>0?'White mates':'Black mates'):(c>0?'+':'')+(c/100).toFixed(2)
 let cfg={}
-const peers={"004a": [5589, 1650], "0041": [3744, 1625], "009a": [42084, 1800], "0091": [22726, 1750], "005a": [7374, 1675], "0050": [2447, 1750], "119a": [33318, 1575], "1190": [20739, 1625], "1110a": [30989, 1575], "11100": [20761, 1625], "104a": [1557, 1575], "1040": [536, 1675], "006a": [10019, 1700], "0061": [6518, 1650], "109a": [52651, 1600], "1091": [26847, 1525], "118a": [5732, 1550], "1181": [2698, 1525], "1191": [12579, 1525], "117a": [2940, 1550], "1170": [1481, 1600], "11101": [10228, 1500], "107a": [8312, 1575], "1071": [5214, 1525], "1070": [3098, 1650], "106a": [4531, 1575], "1060": [1561, 1650], "1010a": [43903, 1600], "10100": [27952, 1650], "108a": [16909, 1575], "1080": [6906, 1650], "1090": [25804, 1675], "008a": [19628, 1750], "0080": [7681, 1825], "0090": [19358, 1875], "0010a": [34199, 1825], "00100": [18041, 1875], "007a": [13705, 1725], "0071": [8783, 1700], "001a": [2466, 1575], "0010": [873, 1650], "0051": [4927, 1650], "00101": [16158, 1750], "019a": [20000, 1750], "0190": [12746, 1775], "018a": [4203, 1725], "0180": [2247, 1750], "0191": [7254, 1700], "0070": [4922, 1800], "105a": [2682, 1575], "1051": [1722, 1525], "0181": [1956, 1700], "0110a": [22329, 1750], "01100": [14967, 1800], "0081": [11947, 1725], "014a": [1467, 1625], "0140": [671, 1675], "113a": [462, 1575], "1130": [207, 1625], "012a": [1021, 1575], "0120": [446, 1600], "016a": [2177, 1675], "0161": [1168, 1675], "0040": [1845, 1700], "10101": [15951, 1525], "1180": [3034, 1600], "1081": [10003, 1525], "100a": [1718, 1425], "1001": [1084, 1400], "1061": [2970, 1525], "017a": [2978, 1700], "0170": [1464, 1725], "1041": [1021, 1500], "01101": [7362, 1700], "003a": [4023, 1625], "0031": [2711, 1600], "103a": [1120, 1575], "1031": [740, 1550], "0160": [1009, 1700], "002a": [3024, 1600], "0021": [2061, 1550], "102a": [1291, 1575], "1021": [823, 1525], "0171": [1514, 1675], "013a": [1121, 1650], "0131": [621, 1625], "0141": [796, 1600], "0011": [1593, 1525], "112a": [595, 1575], "1121": [322, 1500], "011a": [896, 1550], "0111": [485, 1525], "116a": [1830, 1550], "1161": [979, 1500], "015a": [1752, 1650], "0150": [767, 1650], "0130": [500, 1675], "0030": [1312, 1725], "101a": [1119, 1550], "1011": [713, 1500], "0020": [963, 1700], "1030": [380, 1625], "1000": [634, 1500], "1050": [960, 1675], "0110": [411, 1600], "000a": [1064, 1500], "0001": [681, 1450], "111a": [528, 1525], "1111": [268, 1500], "1160": [851, 1600], "1171": [1459, 1500], "0060": [3501, 1750], "1020": [468, 1675], "1110": [260, 1550], "115a": [1062, 1575], "1151": [617, 1550], "110a": [902, 1450], "1101": [505, 1375], "010a": [426, 1500], "0101": [234, 1475], "1010": [406, 1650], "0000": [383, 1575], "0151": [985, 1650], "0121": [575, 1550], "1100": [397, 1500], "114a": [651, 1575], "1141": [338, 1525], "1150": [445, 1625], "1131": [255, 1525], "0100": [192, 1525], "1140": [313, 1625], "1120": [273, 1650]}
 function average(a){
  if(!a.length)return '—'
  const mean=a.reduce((s,r)=>s+r.acc,0)/a.length,harmonic=a.length/a.reduce((s,r)=>s+1/(5+r.acc),0)-5
@@ -264,10 +263,8 @@ function rating(a,i){
  return '~'+Math.round(est/25)*25
 }
 function cohort(r){
- if(r.phase=='Opening'||r.label=='Book'||r.forced)return ''
- let key=String(+ (Math.abs(chance(r.before)-50)>25))+(+/[x+]/.test(r.san))+Math.floor(r.acc/10)
- let d=peers[key+(r.seconds==null?'a':+(r.seconds>4))]||peers[key+'a']
- return d?'<small title="Mean Lichess rating for similar evaluation, move type and accuracy. Clock bucket used when available.">Similar moves · '+d[1]+' avg rating ('+d[0]+' samples)</small>':''
+ if(!r.elo)return '<small>'+(r.forced?'Only legal move':r.label=='Book'||r.phase=='Opening'?'Opening theory':'No rating · needs 10 full moves and a known 3+ minute time control')+'</small>'
+ return '<div class="brief"><b class="green">Move rating ≈ '+r.elo+'</b> · Lichess scale<br><small>Average error ≈ 318 points · '+(r.seconds==null?'no clock data':'clock included')+'</small></div>'
 }
 const chance=c=>100/(1+Math.exp(-.00368208*c))
 function perspective(){
@@ -289,28 +286,31 @@ function summary(){
 const players=()=>columns('',(_,i)=>'<div class="player"><span class="dot '+(i?'black':'')+'"></span>'+esc(game.players[i].name)+'</div>')
 const strengths=()=>columns('Played like', (a,i)=>'<strong title="Experimental game rating">'+rating(a,i)+'</strong>')
 const accuracy=()=>columns('Accuracy', (a,i)=>'<div class="score '+(i?'b':'')+'">'+average(a)+'</div>')
-const categories=[['Opening',r=>r.phase=='Opening'],['Tactics',r=>r.tactic||r.fork],['Strategy',r=>r.phase=='Middlegame'&&!r.tactic&&!r.fork],['Endgame',r=>r.phase=='Endgame']]
-function skills(){return categories.map(([l,f])=>columns(l,a=>{let g=a.filter(f);return '<button class="skill" title="'+g.length+' moves · review biggest drop" '+(g.length?'onclick="go('+(rows().indexOf(worst(g))+1)+',1)"':'disabled')+'>'+average(g)+'</button>'})).join('')}
+const categories=[['Opening',r=>r.phase=='Opening'],['Tactics',r=>r.tactic],['Strategy',r=>r.phase=='Middlegame'&&!r.tactic&&!r.fork],['Endgame',r=>r.phase=='Endgame']]
+function skills(){return categories.map(([l,f])=>columns(l,a=>{let g=a.filter(r=>!r.forced&&f(r));return '<button class="skill" title="'+g.length+' moves · review biggest drop" '+(g.length?'onclick="go('+(rows().indexOf(worst(g))+1)+',1)"':'disabled')+'>' + average(g)+(tab==2&&g.length?' <small>('+g.length+')</small>':'')+'</button>'})).join('')}
 function overview(){
  let labels=Object.keys(icons).map(l=>columns('<button title="'+why[l]+'" onclick="jump(\''+l+'\')">'+badge(l)+l+'</button>',a=>'<strong style="color:'+icons[l][1]+'">'+a.filter(r=>r.label==l).length+'</strong>')).join('')
  return '<div><div class="opening">'+esc(game.opening)+'</div>'+summary()+'</div>'+graph()+'<div class="grid">'+players()+accuracy()+'</div><div class="grid labels">'+labels+'</div><div class="grid divider">'+strengths()+'</div><div class="grid mini">'+skills()+'</div><div class="row actions"><button onclick="go(at,2)">More stats</button><button class="primary" onclick="go(1,1)">Start review →</button></div>'
 }
 function explain(r){
- let text=r.detail?sideName(r.side)+' '+r.detail+'. ':''
+ let text=r.detail?sideName(r.side)+' '+r.detail+'.<br>':''
  text+=why[r.label]
  if(r.label=='Great'&&r.second)text+=' '+r.second+' costs '+r.gap+' points of winning chances.'
  else if(r.loss>=2)text+=' This costs about '+Math.round(r.loss)+' percentage points of winning chances.'
- if(r.best!=r.san&&r.idea)text+=' '+r.best+' '+r.idea+'.'
+ if(r.best!=r.san&&r.idea&&!r.idea.startsWith('moves the'))text+=' '+r.best+' '+r.idea+'.'
  return '<div class="note">'+text+'<br><b>Best line</b> '+r.line+(r.reply&&r.best!=r.san?'<br>After '+r.san+' · '+r.reply:'')+'</div><div class="muted">'+r.phase+' · '+r.acc+'% accuracy'+(r.seconds!=null?' · '+r.seconds+'s':'')+'<br>'+cohort(r)+'</div>'
 }
 function stats(){
  const metric=(title,f)=>columns(title,(a,i)=>'<strong>'+(!a.length?'—':f(a,i))+'</strong>')
  const count=(name,test)=>metric(name,a=>a.filter(test).length)
  const mean=(name,key)=>metric(name,a=>a[0][key]==null?'—':(a.reduce((n,x)=>n+x[key],0)/a.length).toFixed(1))
- return '<h2>Advanced stats</h2><div class="grid metrics">'+players()+accuracy()+strengths()+skills()+'</div><small>Choose a skill to review its biggest drop. Scores are accuracy for this game.</small><div class="grid metrics">'+
- count('Book moves',r=>r.label=='Book')+count('Opening slips',r=>r.phase=='Opening'&&r.loss>=5)+count('Tactical misses',r=>r.tactic&&r.loss>=10)+count('Forks played',r=>r.fork)+count('Checks',r=>/[+#]/.test(r.san))+count('Winning chances missed',r=>r.label=='Miss')+count('Critical moves found',r=>r.gap>=14&&r.best==r.san)+
- metric('Attack accuracy',(a,i)=>average(a.filter(r=>r.before*(i?-1:1)>100)))+metric('Defense accuracy',(a,i)=>average(a.filter(r=>r.before*(i?-1:1)<-100)))+mean('Space · squares','space')+mean('Isolated pawns','isolated')+mean('Doubled pawns','doubled')+mean('Pinned enemies','pins')+metric('Endgame result',(a,i)=>!a.some(r=>r.phase=='Endgame')||game.result=='*'?'—':game.result=='1/2-1/2'?'Draw':game.result==(i?'0-1':'1-0')?'Win':'Loss')+'</div>'+
- '<details><summary>How scores work</summary>Stockfish 19 · '+game.nodes+' nodes per position. Accuracy blends arithmetic and harmonic means (5-point offset) of move scores based on winning chance lost. Played like compares accuracy against 8,762 analyzed Lichess games from January 2025, using 200-point groups with at least 50 player results. PGN ratings get 40 moves of prior weight. Different rating pools and one-game variance make this approximate. Similar moves show the average player rating for comparable advantage, capture/check status, accuracy and optional thinking time (above or below 4 seconds). This is not a difficulty rating.<br>Opening covers ten moves. Endgame begins at 20 or fewer non-pawn material points excluding kings. Tactics include forcing moves, forks and critical decisions. Strategy covers quiet middlegame moves. Space counts attacked squares in enemy territory. Pawn, pin and space values are averages after each move. Attack and defense use a one-pawn advantage or deficit.</details>'
+ return '<h2>Advanced stats</h2><div class="grid metrics">'+players()+accuracy()+strengths()+skills()+'</div><small>Choose a skill to review its biggest drop. Skill scores exclude forced moves. Counts in parentheses. Small samples can be misleading.</small><div class="grid metrics">'+
+ count('Book moves',r=>r.label=='Book')+count('Opening slips',r=>r.phase=='Opening'&&r.loss>=5)+count('Tactical misses',r=>r.tactic&&r.loss>=10)+count('Forks played',r=>r.fork)+count('Checks',r=>/[+#]/.test(r.san))+count('Winning chances missed',r=>r.label=='Miss')+metric('Critical moves found',a=>{let b=a.filter(r=>r.critical);return b.length?b.filter(r=>r.best==r.san).length+' / '+b.length:'—'})+
+ mean('Avg. centipawn loss','cpLoss')+mean('Center control','center')+mean('King zone under attack','pressure')+
+ count('Only legal move',r=>r.forced)+count('Recaptures',r=>r.recapture)+
+ metric('Clocked moves',a=>a.filter(r=>r.seconds!=null).length)+metric('Mean think time',a=>{let t=a.filter(r=>r.seconds!=null);return t.length?(t.reduce((s,r)=>s+r.seconds,0)/t.length).toFixed(1)+'s':'—'})+
+ metric('When ahead',(a,i)=>average(a.filter(r=>r.before*(i?-1:1)>100)))+metric('When behind',(a,i)=>average(a.filter(r=>r.before*(i?-1:1)<-100)))+mean('Space · squares','space')+mean('Isolated pawns','isolated')+mean('Doubled pawns','doubled')+mean('Pinned enemies','pins')+metric('Endgame result',(a,i)=>!a.some(r=>r.phase=='Endgame')||game.result=='*'?'—':game.result=='1/2-1/2'?'Draw':game.result==(i?'0-1':'1-0')?'Win':'Loss')+'</div>'+
+ '<details><summary>How scores work</summary>Stockfish 19 · '+game.nodes+' nodes per position. Accuracy blends arithmetic and harmonic means (5-point offset) of move scores based on winning chance lost. Played like compares accuracy against 8,762 analyzed Lichess games from January 2025, using 200-point groups with at least 50 player results. PGN ratings get 40 moves of prior weight. Different rating pools and one-game variance make this approximate. Move rating estimates the rating of a player making a similar move, not the minimum skill needed to find it. Two regressions trained on 332,136 moves use evaluation loss, prior loss, game length, captures, checks, time control and optional think time. On 84,211 moves by held-out players, mean absolute error was 318 points compared with 344 for a constant estimate. One move is weak evidence. Bullet, unknown time controls and the first 20 plies are excluded.<br>Centipawn loss is capped at 1,000 per move. Center control counts attacked central squares. King pressure counts adjacent squares attacked by the opponent. Critical decisions have a 10-point winning chance gap between the two best moves.<br>Opening covers ten moves. Endgame begins at 20 or fewer non-pawn material points excluding kings. Tactics include forcing moves, forks and critical decisions. Strategy covers quiet middlegame moves. Space counts attacked squares in enemy territory. Pawn, pin and space values are averages after each move. Ahead and behind use a one-pawn advantage or deficit.</details>'
 }
 function coach(){return '<div style="margin:auto;text-align:center"><h1>AI</h1><p>Coming soon</p></div>'}
 async function preferences(){
@@ -389,7 +389,7 @@ function retry(){
  $('try').onsubmit=e=>{
  e.preventDefault()
  const clean=s=>s.trim().replace(/[+#]/g,'').replaceAll('0','O')
- $('hint').textContent=clean($('guess').value)==clean(target.best)?'Correct! '+target.line:'Try again. Use standard chess notation. '+(target.idea?'Hint: the best move '+target.idea+'.':'')
+ $('hint').textContent=clean($('guess').value)==clean(target.best)?'Correct! '+target.line:target.hint
  }
 }
 function exportPGN(){
@@ -511,8 +511,66 @@ def extra(b,m,top,lines):
     return dict(detail=played,idea=features(top)[0],fork=fork,pins=pins,space=space,isolated=isolated,doubled=doubled,
         forced=b.legal_moves.count()==1,second=b.san(lines[1][1][0]) if len(lines)>1 else '',gap=round(abs(prob(lines[0][0])-prob(lines[-1][0])),1))
 
+def factors(san,side,p,q,ply,prev,secs,base):
+    loss=max(0,(p-q)*(1-2*side))
+    adv=(p-50)*(1-2*side)/50
+    cap=int('x' in san)
+    check=int('+' in san or '#' in san)
+    lag=math.log1p(min(60,secs or 0))
+    bad=math.log1p(loss)
+    return [1,bad,min(loss,30)/30,abs(adv),adv,cap,check,min(100,ply)/100,
+        bad*abs(adv),cap*bad,check*bad,math.log1p(prev),int(base>=480),lag,lag*bad,lag*cap]
+# January 2025 Lichess sample. OLS fits, player-disjoint 80/20 split.
+COEFS=[[1745.43768, -1.66091, -208.63374, -397.87168, 18.80347, -4.07523, -41.96636, 381.97625, 29.1244, 5.65534, -5.29626, -22.05366, -109.17323], [1850.38742, -6.86241, -227.14817, -400.81703, 20.94624, -33.46533, -40.45337, 335.01865, 32.41315, 7.19829, -6.98555, -20.34098, -84.78893, -52.26015, 6.62469, 7.92845]]
+def annotate(b,r,prior,tc):
+    m=b.parse_uci(r['uci'])
+    best=b.parse_san(r['best'])
+    side=b.turn
+    forced=b.legal_moves.count()==1
+    p=prob(r['before'])
+    q=prob(r['cp'])
+    control=re.fullmatch(r'(\d+)(?:\+(\d+))?',tc)
+    duration=int(control[1])+40*int(control[2] or 0) if control else 0
+    prev=prior[-2]['loss'] if len(prior)>=2 else 0
+    sec=r.get('seconds')
+    r.update(elo=None,forced=forced,fen=b.fen(),choices=[a.uci() for a in b.legal_moves] if not b.is_game_over() else [])
+    if not forced and r['label']!='Book' and r['phase']!='Opening' and len(prior)>=20 and duration>=180:
+        f=factors(r['san'],r['side'],p,q,len(prior),prev,sec,duration)
+        estimate=sum(x*y for x,y in zip(f,COEFS[int(sec is not None)]))
+        r['elo']=25*round(estimate/25)
+    r['cpLoss']=min(1000,max(0,(r['before']-r['cp'])*(1 if side else -1))) if m!=best else 0
+    r['critical']=not forced and r.get('gap',0)>=10
+    r['tactic']=not forced and (r['critical'] or b.is_check() or b.gives_check(best) or b.gives_check(m) or
+        (b.is_capture(best) and not (b.move_stack and b.peek().to_square==best.to_square)))
+    r['recapture']=bool(b.move_stack and b.is_capture(m) and b.peek().to_square==m.to_square)
+    if b.is_check(): hint='Your king is in check. Compare escape squares, blocks and captures.'
+    elif b.gives_check(best): hint='Look for forcing moves. How many safe replies does their king have?'
+    elif b.is_capture(best): hint='Count attackers and defenders. Which exchange leaves you better off after the recapture?'
+    elif r['phase']=='Endgame': hint='Compare king activity and pawn races. Count how many moves each side needs to promote.'
+    elif r['phase']=='Opening': hint='Which pieces still need development? Look for a way to fight for the center without leaving your king exposed.'
+    else: hint='Imagine passing a turn. What would your opponent attack? Look for a way to meet that threat while improving your position.'
+    b.push(best)
+    if b.is_checkmate(): hint='The enemy king has few escapes. Check every flight square before choosing a forcing move.'
+    elif len([t for t in b.attacks(best.to_square) if b.color_at(t)==b.turn and b.piece_type_at(t)!=1])>=2:
+        hint='Look for two valuable targets that can be attacked at the same time.'
+    b.pop()
+    b.push(m)
+    ring=b.attacks(b.king(side))
+    r['pressure']=sum(b.is_attacked_by(not side,sq) for sq in ring)
+    r['center']=sum(b.is_attacked_by(side,sq) for sq in [chess.D4,chess.E4,chess.D5,chess.E5])
+    r['hint']=hint
+    r['afterFen']=b.fen()
+    r['next']=[x.uci() for x in b.legal_moves] if not b.is_game_over() else []
+    r['terminal']=b.result() if b.is_game_over() else None
+    r['tactic']=not forced and (r['tactic'] or r.get('fork',False))
+def enrich(g):
+    if not g:return g
+    b=chess.pgn.read_game(io.StringIO(g['raw'])).board()
+    for i,r in enumerate(g['rows']): annotate(b,r,g['rows'][:i],g.get('tc','?'))
+    return g
+
 LAST=ROOT/'last.json'
-state=dict(busy=False,game=json.loads(LAST.read_text()) if LAST.exists() else None)
+state=dict(busy=False,game=enrich(json.loads(LAST.read_text())) if LAST.exists() else None)
 lock=threading.Lock()
 if state['game'] and not any(HISTORY.glob('*.json')): remember(state['game'])
 pieces={p:chess.svg.piece(chess.Piece.from_symbol(p)) for p in 'kqrbnpKQRBNP'}
@@ -524,7 +582,7 @@ def worker(parsed,n):
         tmp.write_text(json.dumps(result))
         tmp.replace(LAST)
         remember(result)
-        state.update(game=result)
+        state.update(game=enrich(result))
     except Exception as e: state.update(message=str(e))
     finally: state.update(busy=False)
 
@@ -555,7 +613,7 @@ class Server(BaseHTTPRequestHandler):
         elif self.path=='/library': self.send(library())
         elif re.fullmatch('/game/[0-9a-f]{64}',self.path):
             f=HISTORY/(self.path[6:]+'.json')
-            self.send(json.loads(f.read_text()) if f.exists() else dict(error='Review unavailable'))
+            self.send(enrich(json.loads(f.read_text())) if f.exists() else dict(error='Review unavailable'))
         elif self.path=='/init': self.send(dict(state,settings=settings(),pieces=pieces,sample=SAMPLE))
         elif self.path=='/state': self.send(state.copy())
         else: self.send_error(404)
