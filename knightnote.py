@@ -527,6 +527,8 @@ main:has(#stage[hidden]){display:block;max-width:470px;margin-top:12vh}main:has(
 #board .sq small{font-size:2.2cqw;text-shadow:0 1px 1px #fff2}#board .sq:not(.dark) small,#editBoard .sq:not(.dark) small{color:#426036}#board .sq.dark small,#editBoard .sq.dark small{color:#fbfff4;text-shadow:0 1px 2px #143a1b}
 @media(max-width:560px){header>div{display:grid;grid-template-columns:1fr auto auto auto;gap:5px}.brand{grid-row:1;grid-column:1;padding-left:2px}header .logo,header .push{display:none}header .primary{grid-row:2;grid-column:1/-1}#jobBtn:not([hidden]){grid-row:3;grid-column:1/-1}header button{padding:8px}#stage .sq i{font-size:3.2cqw;width:4.8cqw;height:4.8cqw}.plan small{font-size:11px}.row{min-width:0}#pos{font-size:12px;min-width:64px}.person{font-size:13px}.avatar{width:28px;height:28px}.person small{font-size:11px}}
 @media(prefers-reduced-motion:reduce){#eval div{transition:none}}
+.statHead{font-size:16px;margin-top:10px;padding-top:12px;border-top:1px solid var(--line)}.sampleNum,.sample{background:none;text-align:left;color:var(--lime)}.sampleNum{padding:4px 1px;margin:0 3px;background:#2c3530;font-variant-numeric:tabular-nums}.sample{color:var(--ink);justify-content:start;flex:1;min-width:0;padding:10px}.sample small{display:block;font-size:12px;margin-top:3px}.sample i{flex:none}
+#measure{width:min(94vw,460px)}#measureInfo{margin:14px 0}#measureList>.row{border-top:1px solid var(--line);gap:5px}#measureList .turn{font-size:13px;padding:6px}.fullMetric{grid-column:1/-1}.metrics strong{font-variant-numeric:tabular-nums}
 </style>
 <header><div><span class="logo" id="logo"></span><span class="brand">Knight<b>note</b></span><span class="push"></span><span class="engine">Stockfish 19 · Local</span><button id="jobBtn" hidden onclick="jobButton()">Analyzing…</button><button id="gamesBtn" hidden onclick="openGames()">Games</button><button onclick="library()">History</button><button onclick="preferences()">Settings</button><button class="primary" onclick="openImport()">＋ New game</button></div></header>
 <main><section><div class="person" id="topPlayer"></div><div id="stage"><div id="eval"></div><div id="board" role="group" aria-describedby="boardInstructions" aria-label="Chess position"></div>
@@ -555,6 +557,7 @@ main:has(#stage[hidden]){display:block;max-width:470px;margin-top:12vh}main:has(
 <div class="tabs"><button id="pref0" onclick="panel(0)">General</button><button id="pref1" onclick="panel(1)">Accounts</button><button id="pref2" onclick="panel(2)">Report a bug</button></div><div id="panel0"><p><a style="color:var(--lime)" href="/">Knightnote</a> · Drag this link to your bookmarks bar.</p><h3>Local profile</h3><p class="muted">Match player names in your PGNs. Reviews are shared by this computer’s OS account.</p>
 <input id="optalias" placeholder="Your player name"><input id="optother" placeholder="Other chess username">
 <label>Review perspective<select id="optside"><option value="auto">Match my name, otherwise winner or White</option><option value="0">White</option><option value="1">Black</option></select></label>
+<label>Next slip<select id="optslips"><option value="both">Show both sides</option><option value="mine">My review side only</option><option value="0">White only</option><option value="1">Black only</option></select></label>
 <label>Game rating<select id="optanchor"><option value="on">Include PGN rating when available</option><option value="off">Game only · Lichess scale</option></select></label><label>Move rating model<select id="optmodel"><option value="builtin">Built-in</option><option value="local">Local models when available</option></select></label><small id="modelInfo"></small><label>Default search<select id="optdepth"><option value="6000">Quick</option><option value="30000">Balanced</option><option value="150000">Deep</option><option value="500000">Expert</option></select></label>
 <button onclick="benchmark()" id="bench">Test this computer</button><small id="benchResult" role="status">Measure Stockfish speed for a suggested search setting.</small>
 <label>Move pieces<select id="optinput"><option value="both">Click or drag</option><option value="click">Click then click</option><option value="drag">Drag only</option></select></label><label>Playback<select id="optspeed"><option value="1800">Slow</option><option value="950">Normal</option><option value="450">Fast</option></select></label>
@@ -565,6 +568,7 @@ main:has(#stage[hidden]){display:block;max-width:470px;margin-top:12vh}main:has(
 <p><a target="_blank" rel="noreferrer" href="https://github.com/Annabit214/Knightnote/issues/new?title=Bug%3A%20&amp;body=What%20happened%3F%0A%0ASteps%20to%20reproduce%0A1.%20%0A%0AExpected%20result%0A%0AOperating%20system%20and%20browser%0A">Open bug report draft ↗</a></p>
 <p class="muted">Knightnote does not attach logs or game data. Review and submit the draft yourself.</p></div>
 <button class="wide primary" onclick="applySettings()">Save settings</button></dialog>
+<dialog id="measure" aria-labelledby="measureTitle"><div class="row"><h2 id="measureTitle"></h2><button class="push" aria-label="Close examples" onclick="$('measure').close()">✕</button></div><p id="measureInfo"></p><div id="measureList"></div></dialog>
 <dialog id="editor" aria-labelledby="editTitle">
 <div class="row"><h1 id="editTitle">Set up a position</h1><button id="cancelEdit" class="push" aria-label="Close editor" onclick="$('editor').close()">✕</button></div>
 <div class="editorGrid">
@@ -929,23 +933,76 @@ function overview(){
  let labels=Object.keys(icons).map(l=>columns('<button title="'+why[l]+'" onclick="jump(\''+l+'\')">'+badge(l)+l+'</button>',a=>'<strong style="color:'+icons[l][1]+'">'+a.filter(r=>r.label==l).length+'</strong>')).join('')
  return '<div><div class="opening">'+esc(game.speed||'Unknown')+' · '+esc(game.opening)+'</div>'+summary()+'</div>'+graph()+'<div class="grid">'+players()+accuracy()+'</div><div class="grid labels">'+labels+'</div><div class="grid divider">'+strengths()+'</div><div class="grid mini">'+skills()+'</div><div class="row actions"><button onclick="go(at,2)">More stats</button><button class="primary" onclick="go(1,1)">Start review →</button></div>'
 }
+let measurements=[]
+function inspectMeasure(n){
+ const item=measurements[n]
+ if(!item)return
+ const {title,side,group,info}=item
+ $('measureTitle').textContent=title+' · '+sideName(side)
+ $('measureInfo').textContent=info
+ $('measureList').innerHTML=group.map(r=>{
+  const index=rows().indexOf(r)
+  return '<div class="row"><button class="sample" onclick="visitExample('+index+',false)">'+badge(r.label)+'<span>'+num(r)+'<small>'+esc(r.theme)+' · '+r.acc+'%'+(r.seconds!=null?' · '+r.seconds+'s':'')+(r.clockBefore!=null?' · '+r.clockBefore+'s left':'')+'</small></span></button><button class="turn push" onclick="visitExample('+index+',true)">Practice</button></div>'
+ }).join('')
+ $('measure').showModal();$('measure').scrollTop=0
+}
+function visitExample(i,practice){
+ $('measure').close()
+ if(practice)retry(rows()[i]);else go(i+1,1)
+}
 function stats(){
+ measurements=[]
  const metric=(title,f)=>columns(title,(a,i)=>'<strong>'+(!a.length?'—':f(a,i))+'</strong>')
- const count=(name,test)=>metric(name,a=>a.filter(test).length)
- const mean=(name,key)=>metric(name,a=>a[0][key]==null?'—':(a.reduce((n,x)=>n+x[key],0)/a.length).toFixed(1))
- return '<div class="row"><h2>Advanced stats</h2><button class="turn push" onclick="rerun()">Analyze again</button></div><div class="grid metrics">'+players()+accuracy()+strengths()+skills()+'</div><small>Choose a skill to review its biggest drop. Skill scores exclude forced moves. Counts in parentheses. Small samples can be misleading.</small><div class="grid metrics">'+
- count('Book moves',r=>r.label=='Book')+count('Opening slips',r=>r.phase=='Opening'&&r.loss>=5)+count('Tactical misses',r=>r.tactic&&r.loss>=10)+count('Forks played',r=>r.fork)+count('Checks',r=>/[+#]/.test(r.san))+count('Winning chances missed',r=>r.label=='Miss')+metric('Critical moves found',a=>{let b=a.filter(r=>r.critical);return b.length?b.filter(r=>r.best==r.san).length+' / '+b.length:'—'})+
- mean('Avg. centipawn loss','cpLoss')+mean('Center control','center')+mean('King zone under attack','pressure')+
- count('Only legal move',r=>r.forced)+count('Recaptures',r=>r.recapture)+
- metric('Clocked moves',a=>a.filter(r=>r.seconds!=null).length)+metric('Mean think time',a=>{let t=a.filter(r=>r.seconds!=null);return t.length?(t.reduce((s,r)=>s+r.seconds,0)/t.length).toFixed(1)+'s':'—'})+
- metric('When ahead',(a,i)=>average(a.filter(r=>r.before*(i?-1:1)>100)))+metric('When behind',(a,i)=>average(a.filter(r=>r.before*(i?-1:1)<-100)))+mean('Space · squares','space')+mean('Isolated pawns','isolated')+mean('Doubled pawns','doubled')+mean('Pinned enemies','pins')+metric('Endgame result',(a,i)=>!a.some(r=>r.phase=='Endgame')||game.result=='*'?'—':game.result=='1/2-1/2'?'Draw':game.result==(i?'0-1':'1-0')?'Win':'Loss')+'</div>'+
- estimated()+'<details><summary>How scores work</summary>Stockfish 19 · '+game.nodes+' base nodes per position. '+(game.analysis?game.analysis.verified+' positions checked deeper, '+game.analysis.nodes.toLocaleString()+' nodes total. ':'Saved review with fixed depth. ')+ 'Accuracy blends arithmetic and harmonic means (5-point offset) of move scores based on winning chance lost. Game estimates use a separate model fitted on 1,240,744 player results. The move estimate uses decision quality, earlier play by both sides, timing, exchanges and position difficulty. It estimates player strength on a Lichess scale. Players at many levels can find the same move. The engine gap is the difference in winning chances between the two top candidates.<br>Built-in models used 30,631,171 decisions from February–December 2025 Lichess archives. On 720,946 January 2026 decisions from held-out players, move estimates averaged 236 points of absolute error with clocks and 246 without. The estimates use approximate clock data and can be less reliable for a short game. UltraBullet, unknown speeds, daily games, custom standard positions and the first 20 plies are excluded. For Chess960, castle by moving the king onto its rook.<br>Centipawn loss is capped at 1,000 per move. Center control counts attacked central squares. King pressure counts adjacent squares attacked by the opponent. Critical decisions have a 10-point winning chance gap between the two best moves.<br>Opening covers ten moves. Endgame begins at 20 or fewer non-pawn material points excluding kings. Tactics include forcing moves, forks and critical decisions. Strategy covers quiet middlegame moves. Space counts attacked squares in enemy territory. Pawn, pin and space values are averages after each move. Ahead and behind use a one-pawn advantage or deficit.</details>'
+ const inspect=(title,info,filter,value=g=>g.length)=>columns(title,(a,i)=>{
+  const group=a.filter(r=>filter(r,i))
+  if(!group.length)return '<strong>'+(!a.length||value(group,i)=='—'?'—':'0')+'</strong>'
+  const id=measurements.push({title,side:i,group,info})-1
+  return '<button class="sampleNum" aria-label="'+esc(sideName(i)+' · '+title+' · '+value(group,i)+' · show moves')+'" onclick="inspectMeasure('+id+')">'+value(group,i)+'</button>'
+ })
+ const mean=(name,key)=>metric(name,a=>a.some(r=>r[key]==null)?'—':(a.reduce((n,x)=>n+x[key],0)/a.length).toFixed(1))
+ const section=name=>'</div><h3 class="statHead">'+name+'</h3><div class="grid metrics">'+players()
+ const decision=r=>!r.forced&&r.label!='Book'
+ const timed=rows().some(r=>r.seconds!=null)
+ const clocks=rows().some(r=>r.lowTime!=null)
+ const timeText='Clock pressure starts at 10% of the initial time or 60 seconds, whichever is lower. Uses the clock before moving. Estimates from PGN timestamps can be affected by lag and time adjustments.'
+ const mates=(r,i)=>r.before*(1-2*i)>90000&&r.cp*(1-2*i)<=90000&&r.solution!=r.uci
+ return '<div class="row"><h2>Advanced stats</h2><button class="turn push" onclick="rerun()">Analyze again</button></div><div class="grid metrics">'+players()+accuracy()+strengths()+skills()+'</div><small>Choose a skill for its biggest drop. Skill scores exclude forced moves. Tap a green number below to inspect the moves and practice them.</small><div class="grid metrics">'+
+ inspect('Decision accuracy','Accuracy outside known opening theory, excluding positions with only one legal move.',decision,average)+
+ inspect('Book moves','Positions recognized in the local opening library.',r=>r.label=='Book')+
+ inspect('Opening slips','Moves in the opening that missed a chance, lost at least five percentage points or allowed mate. Book moves and forced replies are excluded.',r=>r.phase=='Opening'&&isSlip(r))+
+ inspect('Tactical misses','Tactical positions with at least ten percentage points lost, a missed win or a newly forced mate against the player.',r=>r.tactic&&decision(r)&&(r.loss>=10||['Mistake','Blunder','Miss'].includes(r.label)))+
+ inspect('Critical moves found','Positions where the best move led the next option by at least ten percentage points. The first number counts the times the player found it.',r=>decision(r)&&r.critical,g=>g.length?g.filter(r=>r.solution==r.uci).length+' / '+g.length:'—')+
+ inspect('Winning chances missed','Decisions marked Miss, including missed mates and opportunities to turn a previous error into an advantage.',r=>r.label=='Miss')+
+ inspect('Missed mates','Stockfish found a forced mate before the decision and no forced mate after the move at the review depth.',mates)+
+ inspect('Allowed mate','The opponent gained a forced mate after this decision. A high winning chance alone does not count as forced mate.',(r,i)=>r.solution!=r.uci&&r.before*(1-2*i)>=-90000&&r.cp*(1-2*i)<-90000)+
+ inspect('Provisional grades','Two searches disagreed on the evaluation. Open a move and choose Go deeper for another check.',r=>r.engine?.uncertain)+
+ mean('Avg. centipawn loss','cpLoss')+
+ section('Decisions and tactics')+
+ inspect('When ahead','Accuracy when starting more than one pawn ahead in evaluation. Forced moves and theory are excluded.',(r,i)=>decision(r)&&r.before*(1-2*i)>100,average)+
+ inspect('While close','Accuracy when the starting evaluation was within one pawn of equal. Forced moves and theory are excluded.',r=>decision(r)&&Math.abs(r.before)<=100,average)+
+ inspect('When behind','Accuracy when starting more than one pawn behind in evaluation. Forced moves and theory are excluded.',(r,i)=>decision(r)&&r.before*(1-2*i)<-100,average)+
+ inspect('Forks played','The moved piece attacked two or more non-pawn targets at once. A fork can still be unsound.',r=>r.fork)+
+ inspect('Checks','Checks including checkmate.',r=>/[+#]/.test(r.san))+
+ inspect('Sacrifices tested','Top moves played where Stockfish checked a material-winning capture separately and the resulting position held up. Analyze older games again to include this test.',r=>r.solution==r.uci&&r.offer?.holds)+
+ inspect('Only legal move','Exactly one legal move was available.',r=>r.forced)+
+ inspect('Recaptures','The previous move was a capture and this move captured back on the same square.',r=>r.recapture)+
+ inspect('Draw available','After this move the position has occurred at least three times, or fifty moves have passed without a pawn move or capture. A draw may be claimed.',r=>r.claim)+
+ metric('Endgame result',(a,i)=>!a.some(r=>r.phase=='Endgame')||game.result=='*'?'—':game.result=='1/2-1/2'?'Draw':game.result==(i?'0-1':'1-0')?'Win':'Loss')+
+ section('Time management')+(timed?
+ inspect('Clocked moves','Moves with elapsed time from a PGN comment or comparable clock readings on consecutive turns.',r=>r.seconds!=null)+
+ metric('Mean think time',a=>{let t=a.filter(r=>r.seconds!=null);return t.length?(t.reduce((s,r)=>s+r.seconds,0)/t.length).toFixed(1)+'s':'—'})+
+ inspect('Quick decisions','Accuracy when taking one second or less. Book and only legal moves are excluded.',r=>decision(r)&&r.seconds!=null&&r.seconds<=1,average)+
+ inspect('Longest think','All timed moves, starting with the longest think. Times are estimated from PGN annotations.',r=>r.seconds!=null,g=>g.length?g.sort((a,b)=>b.seconds-a.seconds)[0].seconds+'s':'—')+
+ (clocks?inspect('Low time moves',timeText,r=>r.lowTime===true)+inspect('Low time accuracy',timeText+' Excludes forced moves and theory.',r=>decision(r)&&r.lowTime===true,average)+inspect('Other timed accuracy',timeText+' Excludes forced moves and theory.',r=>decision(r)&&r.lowTime===false,average):''):'<p class="fullMetric muted">No move times in this PGN. Include clock or elapsed-time comments to compare pace and accuracy.</p>')+
+ section('Position averages')+mean('Center squares held','center')+mean('King zone under attack','pressure')+mean('Space · squares','space')+mean('Isolated pawns','isolated')+mean('Doubled pawns','doubled')+mean('Pinned enemies','pins')+'</div>'+
+ '<small>Position averages use the board after each move. Center counts attacked squares among d4, e4, d5 and e5. The king zone counts adjacent squares attacked by the opponent. Space counts attacked squares on the opposing half.</small>'+
+ estimated()+'<details><summary>How scores work</summary>Stockfish 19 · '+game.nodes+' base nodes per position. '+(game.analysis?game.analysis.verified+' positions checked deeper, '+game.analysis.nodes.toLocaleString()+' nodes total. '+(game.analysis.captures||game.analysis.trades?(game.analysis.captures||0)+' sacrifice captures and '+(game.analysis.trades||0)+' recapture lines checked separately. ':''):'Saved review with fixed depth. ')+ 'Accuracy blends arithmetic and harmonic means (5-point offset) of move scores based on winning chance lost. Game estimates use a separate model fitted on 1,240,744 player results. The move estimate uses decision quality, earlier play by both sides, timing, exchanges and position difficulty. It estimates player strength on a Lichess scale. Players at many levels can find the same move. The engine gap is the difference in winning chances between the two top candidates.<br>Built-in models used 30,631,171 decisions from February–December 2025 Lichess archives. On 720,946 January 2026 decisions from held-out players, move estimates averaged 236 points of absolute error with clocks and 246 without. The estimates use approximate clock data and can be less reliable for a short game. UltraBullet, unknown speeds, daily games, custom standard positions and the first 20 plies are excluded. For Chess960, castle by moving the king onto its rook.<br>Centipawn loss is capped at 1,000 per move. Center control counts attacked central squares. King pressure counts adjacent squares attacked by the opponent. Critical decisions have a 10-point winning chance gap between the two best moves.<br>Opening covers ten moves. Endgame begins at 20 or fewer non-pawn material points excluding kings. Tactics include forcing moves, forks and critical decisions. Strategy covers quiet middlegame moves. Space counts attacked squares in enemy territory. Pawn, pin and space values are averages after each move. Ahead and behind use a one-pawn advantage or deficit.</details>'
 }
 function coach(){return '<div style="margin:auto;text-align:center"><h1>AI</h1><p>Coming soon</p></div>'}
 const providers=['chesscom','lichess','google']
 const labels={chesscom:'Chess.com',lichess:'Lichess',google:'Google'}
 const sites={chesscom:'https://www.chess.com',lichess:'https://lichess.org',google:'https://accounts.google.com'}
-const fields=['alias','chesscom','other','side','depth','speed','bar','input','model','arrows','context','anchor']
+const fields=['alias','chesscom','other','side','depth','speed','bar','input','model','arrows','context','anchor','slips']
 let googleReady=false
 function namesFor(use){
  return [cfg.alias,cfg.other,...providers.filter(k=>cfg[k+use]!='off').map(k=>cfg[k])].filter(Boolean).map(x=>x.toLowerCase())
@@ -989,7 +1046,7 @@ async function preferences(n=0){
  stop();board();accounts()
  let availability=await request('/models')
  $('modelInfo').textContent=availability.length?'Local models · '+availability.join(', '):'No local models yet. The built-in model stays active.'
- for(let k of fields)$('opt'+k).value=cfg[k]||({side:'auto',depth:30000,speed:950,bar:'show',input:'both',model:'builtin',arrows:'show',context:'off',anchor:'on'}[k]||'')
+ for(let k of fields)$('opt'+k).value=cfg[k]||({side:'auto',depth:30000,speed:950,bar:'show',input:'both',model:'builtin',arrows:'show',context:'off',anchor:'on',slips:'both'}[k]||'')
  $('authmsg').textContent=''
  panel(n);$('settings').showModal()
 }
@@ -1004,8 +1061,8 @@ async function applySettings(){
   let refreshed=await request('/rescore',{raw:game.raw})
   if(refreshed){game=refreshed;resetPlay()}
  }
- if(game&&!game.position)flip=!!perspective()
  if(training){board();return}
+ if(game&&!game.position)flip=!!perspective()
  render()
 }
 async function login(provider){try{location.assign((await request('/auth',{provider})).url)}catch(e){$('authmsg').textContent=e.message}}
@@ -1280,7 +1337,7 @@ function moves(){
  rows().forEach((x,i)=>{if(!i||!x.side)list+='<div><small>'+x.num+'.</small>'+(!i&&x.side?'<span></span>':'')
  list+='<button aria-label="'+num(x)+' '+x.label+'" aria-current="'+(i+1==at?'step':'false')+'" class="'+(i+1==at?'selected':'')+'" onclick="go('+(i+1)+')">'+x.san+badge(x.label)+'</button>'
  if(x.side||i==rows().length-1)list+='</div>'})
- return (game.variant=='Chess960'?'<small>Chess960 · Castle by moving the king onto its rook.</small>':'')+graph()+(r?'<h2 class="row">'+badge(r.label)+num(r)+' · '+r.label+'<small class="push">'+score(r.before)+' → '+score(r.cp)+'</small></h2>'+explain(r):'<h2>Starting position</h2>')+'<div class="moves">'+list+'</div><div class="row actions"><button onclick="retry()">Practice</button>'+(r&&!r.terminal&&isSlip(r)?'<button id="findReply" title="Switch sides and find the strongest response" onclick="practiceLine(0,\'reply\')">Find reply</button>':'')+'<button class="primary" onclick="nextError()">Next slip →</button></div>'
+ return (game.variant=='Chess960'?'<small>Chess960 · Castle by moving the king onto its rook.</small>':'')+graph()+(r?'<h2 class="row">'+badge(r.label)+num(r)+' · '+r.label+'<small class="push">'+score(r.before)+' → '+score(r.cp)+'</small></h2>'+explain(r):'<h2>Starting position</h2>')+'<div class="moves">'+list+'</div><div class="row actions"><button onclick="retry()">Practice</button>'+(r&&!r.terminal&&isSlip(r)?'<button id="findReply" title="Switch sides and find the strongest response" onclick="practiceLine(0,\'reply\')">Find reply</button>':'')+'<button class="primary" onclick="nextError()" '+(slipList().length?'title="Review slips · '+slipSide()+'"':'disabled title="No slips for this selection"')+'>Next slip →</button></div>'
 }
 let branch=[],training=null,selected='',drag=null,busy=false,version=0
 const displayed=()=>training?{board:training.fen.split(' ')[0],uci:'',text:sideName(training.side)+' to play',next:training.choices}:preview?previewBoard():branch.at(-1)||focusMove||current()
@@ -1458,7 +1515,15 @@ function downloadPGN(raw){
  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([raw],{type:'application/x-chess-pgn'}));a.download='knightnote.pgn';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)
 }
 function isSlip(r){return !r.forced&&r.label!='Book'&&(r.loss>=5||['Mistake','Blunder','Miss'].includes(r.label))}
-function nextError(){let a=rows().findIndex((r,i)=>i>=at&&isSlip(r));if(a<0)a=rows().findIndex(isSlip);if(a<0)a=rows().indexOf(worst(rows()));go(a+1,1)}
+function slipColor(){return cfg.slips=='mine'?perspective():['0','1'].includes(cfg.slips)?Number(cfg.slips):null}
+function slipSide(){return slipColor()==null?'Both sides':sideName(slipColor())}
+function slipList(){const side=slipColor();return rows().filter(r=>isSlip(r)&&(side==null||side==r.side))}
+function nextError(){
+ let a=slipList()
+ if(!a.length)return
+ const next=a.find(r=>rows().indexOf(r)>=at)||a[0]
+ go(rows().indexOf(next)+1,1)
+}
 function worst(a){return a.reduce((x,y)=>x.loss>y.loss?x:y)}
 function render(){
  selected='';board();$('actionsBar').replaceChildren()
@@ -2197,7 +2262,8 @@ def missed_capture(b,best,pv):
     return b.san(best)+(' takes back the ' if same else ' picks up the ')+piece(b,t)+'. There is no immediate recapture.'
 
 def coach_position(b,m,best,r):
-    c=played_position(b,m)
+    c=b.copy()
+    c.push(m)
     choices=r.get('candidates',[])
     pv=line_moves(b,choices[0][1] if choices else r.get('line',''))
     if not pv or pv[0]!=best:pv=[best]
@@ -2362,7 +2428,12 @@ def annotate(b,r,prior,tc,speed,local):
     r['critical']=not forced and r.get('gap',0)>=10
     r['tactic']=not forced and (r['critical'] or b.is_check() or b.gives_check(best) or b.gives_check(m) or
         (b.is_capture(best) and not (b.move_stack and b.peek().to_square==best.to_square)))
-    r['recapture']=bool(b.move_stack and b.is_capture(m) and b.peek().to_square==m.to_square)
+    r['recapture']=False
+    if b.move_stack and b.is_capture(m) and b.peek().to_square==m.to_square:
+        previous=b.pop()
+        r['recapture']=b.is_capture(previous)
+        b.push(previous)
+    r['fork']=not b.is_castling(m) and b.piece_type_at(m.from_square)!=chess.KING and len(hard_targets(played_position(b,m),m.to_square))>=2
     coach_position(b,m,best,r)
     b.push(m)
     ring=b.attacks(b.king(side))
@@ -2371,6 +2442,12 @@ def annotate(b,r,prior,tc,speed,local):
     r['afterFen']=b.fen()
     r['next']=[x.uci() for x in b.legal_moves] if not b.is_game_over() else []
     r['terminal']=b.result() if b.is_game_over() else None
+    r['claim']=None
+    if not r['terminal']:
+        r['claim']='threefold repetition' if b.is_repetition(3) else 'the fifty-move rule' if b.is_fifty_moves() else None
+        if r['claim']:r['situation']='The side to move can now claim a draw by '+r['claim']+'.'
+    elif b.is_fivefold_repetition() or b.is_seventyfive_moves():
+        r.update(theme='Automatic draw',reason='The game ends automatically by '+('fivefold repetition.' if b.is_fivefold_repetition() else 'the seventy-five-move rule.'),lesson='',situation='')
     r['tactic']=not forced and (r['tactic'] or r.get('fork',False))
 def enrich(g):
     if not g:return g
@@ -2383,6 +2460,17 @@ def enrich(g):
             if i>=2:break
             if g['rows'][i].get('seconds') is None and node.clock() is not None:
                 g['rows'][i]['seconds']=round(max(0,int(base)+int(inc or '0')-node.clock()),1)
+    # A missing clock breaks the chain until a new reading is available.
+    initial=int(tc.split('+')[0]) if re.fullmatch(r'[0-9]+(?:[+][0-9]+)?',tc) else None
+    ticks=[initial,initial]
+    for i,node in enumerate(pgn.mainline()):
+        row=g['rows'][i]
+        before=ticks[i%2]
+        now=node.clock()
+        row.update(clockBefore=before if now is not None else None,lowTime=None)
+        if now is not None and initial and initial<=86400 and before is not None:
+            row['lowTime']=before<=min(60,.1*initial)
+        ticks[i%2]=now
     g.setdefault('speed',speed_name(g.get('tc','?')))
     g.setdefault('variant','Chess960' if b.chess960 else 'Standard')
     local=local_candidate() if settings().get('model')=='local' else {}
@@ -3027,7 +3115,7 @@ class Server(BaseHTTPRequestHandler):
             if self.path=='/settings':
                 with lock:
                     cfg=settings()
-                    for key in ('alias','chesscom','other','side','depth','speed','bar','input','model','arrows','context','anchor'):
+                    for key in ('alias','chesscom','other','side','depth','speed','bar','input','model','arrows','context','anchor','slips'):
                         if key in req: cfg[key]=str(req[key])[:80]
                     for provider in ('google','lichess','chesscom'):
                         for use in ('Match','History','Sync'):
