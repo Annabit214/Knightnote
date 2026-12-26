@@ -400,11 +400,14 @@ main:has(#stage[hidden]){display:block;max-width:470px;margin-top:12vh}main:has(
 #jobPanel{display:grid;gap:14px;padding:16px 0;overflow-wrap:anywhere}#jobStatus{font-variant-numeric:tabular-nums}#jobBtn{color:var(--lime)}#bench{display:flex;margin-bottom:6px}
 #content:has(.steps) .actions{margin-top:auto}
 @media(max-height:805px) and (min-width:921px){.note{font-size:13px;line-height:1.35;padding:10px 12px}.note p{margin-top:4px}.steps button{padding:6px}.moves button{padding:7px}}
+#report,#manage[open],#due details[open]{display:grid;gap:12px}#reportAccount{margin:6px 0}#report .turn{display:block;margin:7px 0;overflow-wrap:anywhere}.pace{display:grid;grid-template-columns:1fr auto;gap:3px}.pace progress,.pace small{grid-column:1/-1}
+.gameTools .moreGame{background:transparent;padding:3px;font-size:12px;width:auto}.gameRow .gameTools .moreGame{width:auto;grid-area:auto;padding:4px;color:#d7dfd8}.gameTools .row{gap:1px}.danger{color:#ff9b90}#due{margin:10px 0}#due .turn{text-align:left}#due small{display:block}
+@media(max-width:760px){.gameTools .row{flex-wrap:wrap;justify-content:center}.gameTools .row .push{margin:0}}
 </style>
 <header><div><span class="logo" id="logo"></span><span class="brand">Knight<b>note</b></span><span class="push"></span><span class="engine">Stockfish 19 · Local</span><button id="jobBtn" hidden onclick="jobButton()">Analyzing…</button><button id="gamesBtn" hidden onclick="openGames()">Games</button><button onclick="library()">History</button><button onclick="preferences()">Settings</button><button class="primary" onclick="openImport()">＋ New game</button></div></header>
 <main><section><div class="person" id="topPlayer"></div><div id="stage"><div id="eval"></div><div id="board" aria-label="Chess position"></div></div><div class="person" id="bottomPlayer"></div><nav id="controls"></nav></section>
 <aside><div class="tabs" id="tabs"></div><div id="content"></div></aside></main>
-<dialog id="games"><div class="row"><h1>Games</h1><small id="gCount"></small><button onclick="botImport()">Import bot PGN</button><small id="botNotice"></small><button class="push" onclick="$('games').close()" aria-label="Close games">✕</button></div>
+<dialog id="games"><div class="row"><h1>Games</h1><small id="gCount"></small><button onclick="showProgress()">Progress</button><button onclick="botImport()">Import bot PGN</button><small id="botNotice"></small><button class="push" onclick="$('games').close()" aria-label="Close games">✕</button></div>
 <div class="tabs" id="gTabs"></div>
 <div class="row wrap filters"><input id="gSearch" placeholder="Player or opening" oninput="filterGames()"><select id="gVariant" aria-label="Variant" onchange="filterGames()"><option value="">All variants</option><option>Standard</option><option>Chess960</option><option>Other</option></select><select id="gSpeed" aria-label="Speed" onchange="filterGames()"><option value="">All speeds</option><option>Bullet</option><option>Blitz</option><option>Rapid</option><option>Classical</option><option>UltraBullet</option><option>Daily</option></select><select id="opponent" aria-label="Opponent" onchange="filterGames()"><option value="">All opponents</option><option value="bot">Bots</option><option value="other">Exclude bots</option></select><select id="gOutcome" aria-label="Result" onchange="filterGames()"><option value="">All results</option><option value="win">Wins</option><option value="loss">Losses</option><option value="draw">Draws</option></select><select id="gOrder" aria-label="Sort" onchange="filterGames()"><option value="new">Latest first</option><option value="old">Oldest first</option></select><button id="gRefresh" onclick="fetchGames({refresh:true})">↻ Refresh</button></div>
 <div id="gRows"></div>
@@ -412,7 +415,17 @@ main:has(#stage[hidden]){display:block;max-width:470px;margin-top:12vh}main:has(
 <dialog id="botImport"><div class="row"><h2 id="botTitle">Import bot games</h2><button class="push" onclick="$('botImport').close()">✕</button></div>
 <p>Paste a game or select PGN files. These games stay in this profile’s local archive and are marked as bot games. Separate multiple games with Event headers.</p>
 <textarea id="botText" placeholder="Paste bot PGN here"></textarea><input type="file" id="botUpload" hidden multiple accept=".pgn,.txt"><p id="botError" role="alert"></p><div class="row"><button onclick="$('botUpload').click()">Choose files</button><button class="primary push" onclick="saveBots()">Import games</button></div></dialog>
-<dialog id="history"><div class="row"><h2>Game history</h2><button class="push" onclick="$('history').close()">✕</button></div><p>Saved on this computer</p><label class="row"><input type="checkbox" style="flex:none;width:auto" id="mine">My games only</label><button onclick="if(game)exportPGN()">Export current PGN</button><div id="saved"></div></dialog>
+<dialog id="progressDialog"><div class="row"><h2>Local progress</h2><button class="push" aria-label="Close progress" onclick="$('progressDialog').close()">✕</button></div>
+<p id="reportAccount" class="muted"></p>
+<div class="row"><select id="reportKind" aria-label="Game type" onchange="showProgress()"><option value="human">Human games</option><option value="practice">Bot practice</option><option value="test">Bot testing</option></select>
+<select id="reportSpeed" aria-label="Time control" onchange="showProgress()"><option value="">All speeds</option><option>UltraBullet</option><option>Bullet</option><option>Blitz</option><option>Rapid</option><option>Classical</option><option>Daily</option><option>Unknown</option></select></div>
+<div id="report" role="status"></div></dialog>
+<dialog id="manage"><div class="row"><h2>Game details</h2><button class="push" aria-label="Close game details" onclick="$('manage').close()">✕</button></div>
+<p class="brief" id="manageTitle"></p>
+<label>Play type<select id="gameKind"><option value="human">Human game</option><option value="practice">Bot practice</option><option value="test">Bot testing</option></select></label>
+<p class="muted">This groups the game in Local progress. Changing the group keeps the original PGN and provider’s information.</p>
+<p role="alert" id="manageError"></p><div class="row wrap"><button onclick="manageOne('export')">Export PGN</button><button class="danger" onclick="manageOne('remove')">Delete local copy</button><button class="primary push" onclick="manageOne('kind')">Save</button></div></dialog>
+<dialog id="history"><div class="row"><h2>Game history</h2><button class="push" onclick="$('history').close()">✕</button></div><p>Saved on this computer</p><label class="row"><input type="checkbox" style="flex:none;width:auto" id="mine">My games only</label><button onclick="if(game)exportPGN()">Export current PGN</button><div id="due"></div><div id="saved"></div></dialog>
 <dialog id="settings"><div class="row"><h1>Settings</h1><button class="push" onclick="$('settings').close()">✕</button></div>
 <div class="tabs"><button id="pref0" onclick="panel(0)">General</button><button id="pref1" onclick="panel(1)">Accounts</button><button id="pref2" onclick="panel(2)">Report a bug</button></div><div id="panel0"><p><a style="color:var(--lime)" href="/">Knightnote</a> · Drag this link to your bookmarks bar.</p><h3>Local profile</h3><p class="muted">Match player names in your PGNs. Reviews are shared by this computer’s OS account.</p>
 <input id="optalias" placeholder="Your player name"><input id="optother" placeholder="Other chess username">
@@ -420,7 +433,7 @@ main:has(#stage[hidden]){display:block;max-width:470px;margin-top:12vh}main:has(
 <label>Move rating model<select id="optmodel"><option value="builtin">Built-in</option><option value="local">Local models when available</option></select></label><small id="modelInfo"></small><label>Default search<select id="optdepth"><option value="6000">Quick</option><option value="30000">Balanced</option><option value="150000">Deep</option><option value="500000">Expert</option></select></label>
 <button onclick="benchmark()" id="bench">Test this computer</button><small id="benchResult" role="status">Measure Stockfish speed for a suggested search setting.</small>
 <label>Move pieces<select id="optinput"><option value="both">Click or drag</option><option value="click">Click then click</option><option value="drag">Drag only</option></select></label><label>Playback<select id="optspeed"><option value="1800">Slow</option><option value="950">Normal</option><option value="450">Fast</option></select></label>
-<label>Engine arrows<select id="optarrows"><option value="show">Show suggestions and threats</option><option value="hide">Hide arrows</option></select></label><label>Evaluation bar<select id="optbar"><option value="show">Show</option><option value="hide">Hide</option></select></label>
+<label>Local progress<select id="optcontext"><option value="off">Off</option><option value="on">Use included reviews for practice suggestions</option></select></label><small>Only matched games you include are used. Human games, bot practice and bot tests are kept separate.</small><label>Engine arrows<select id="optarrows"><option value="show">Show suggestions and threats</option><option value="hide">Hide arrows</option></select></label><label>Evaluation bar<select id="optbar"><option value="show">Show</option><option value="hide">Hide</option></select></label>
 </div><div hidden id="panel1"><h3>Connected accounts</h3><p class="muted">Accounts and cached games stay in ~/.knightnote across updates. Games requests the public archive from the selected site when downloads are enabled. They do not change website permissions. Games are never uploaded. Connecting or disconnecting saves settings immediately.</p><p class="green" id="authmsg" role="status"></p><div id="accounts"></div></div>
 <div hidden id="panel2"><h3>Bug report center</h3><p>Check for an existing issue or open a draft on GitHub. Reports are public once submitted. Leave out player names, PGNs, passwords and personal details.</p>
 <p><a target="_blank" rel="noreferrer" href="https://github.com/Annabit214/Knightnote/issues">Browse known issues ↗</a></p>
@@ -589,7 +602,7 @@ function coach(){return '<div style="margin:auto;text-align:center"><h1>AI</h1><
 const providers=['chesscom','lichess','google']
 const labels={chesscom:'Chess.com',lichess:'Lichess',google:'Google'}
 const sites={chesscom:'https://www.chess.com',lichess:'https://lichess.org',google:'https://accounts.google.com'}
-const fields=['alias','chesscom','other','side','depth','speed','bar','input','model','arrows']
+const fields=['alias','chesscom','other','side','depth','speed','bar','input','model','arrows','context']
 let googleReady=false
 function namesFor(use){
  return [cfg.alias,cfg.other,...providers.filter(k=>cfg[k+use]!='off').map(k=>cfg[k])].filter(Boolean).map(x=>x.toLowerCase())
@@ -633,7 +646,7 @@ async function preferences(n=0){
  stop();board();accounts()
  let availability=await request('/models')
  $('modelInfo').textContent=availability.length?'Local models · '+availability.join(', '):'No local models yet. The built-in model stays active.'
- for(let k of fields)$('opt'+k).value=cfg[k]||({side:'auto',depth:30000,speed:950,bar:'show',input:'both',model:'builtin',arrows:'show'}[k]||'')
+ for(let k of fields)$('opt'+k).value=cfg[k]||({side:'auto',depth:30000,speed:950,bar:'show',input:'both',model:'builtin',arrows:'show',context:'off'}[k]||'')
  $('authmsg').textContent=''
  panel(n);$('settings').showModal()
 }
@@ -653,12 +666,99 @@ async function applySettings(){
  render()
 }
 async function login(provider){try{location.assign((await request('/auth',{provider})).url)}catch(e){$('authmsg').textContent=e.message}}
+let managed,reportVersion=0
+function manageGame(g,provider){
+ managed={provider,id:g.id}
+ $('manageTitle').textContent=g.players.map(p=>p[0]).join(' vs ')+' · '+g.moves+' moves'
+ $('gameKind').value=g.kind
+ $('manageError').textContent=''
+ $('manage').showModal()
+}
+async function manageOne(action){
+ try{
+  if(action=='export'){
+    let item=await request('/games',managed)
+    if(!item.raw)throw Error('This entry has no PGN to export.')
+    downloadPGN(item.raw);return
+  }
+  if(action=='remove'&&!confirm('Delete the local archive copy? Knightnote will skip this game during sync. Saved reviews and the original on the chess site stay unchanged. Export the PGN first if you need a copy.'))return
+  await request('/manage',{...managed,action,kind:$('gameKind').value})
+  $('manage').close()
+  fetchGames({poll:true})
+ }catch(e){$('manageError').textContent=e.message}
+}
+const reportAverage=a=>average(a.flatMap(x=>x.accuracy.map(acc=>({acc}))))
+async function showProgress(){
+ let ticket=++reportVersion
+ let provider=shelfKey
+ $('reportAccount').textContent=labels[provider]+' · '+cfg[provider]
+ if(!$('progressDialog').open)$('progressDialog').showModal()
+ $('report').innerHTML='<p>Checking your saved reviews…</p>'
+ try{
+  let d=await request('/report',{provider,kind:$('reportKind').value,speed:$('reportSpeed').value})
+  if(ticket!=reportVersion||!$('progressDialog').open)return
+  if(d.hold){$('report').innerHTML='<p>'+esc(d.hold)+'</p>'+(cfg.context!='on'?'<button onclick="progressSettings()">Open settings</button>':'');return}
+  let list=d.reports
+  let intro='<p class="muted">Only included, reviewed games with a unique match in this archive count. Scores use your moves. Unknown dates stay out of time comparisons.</p>'
+  if(!list.length){$('report').innerHTML='<h3>No matching reviews yet</h3>'+intro;return}
+  let themes=new Map()
+  list.forEach((g,i)=>g.mistakes.forEach(x=>{
+   if(!themes.has(x.skill))themes.set(x.skill,new Map())
+   let matches=themes.get(x.skill)
+   if(!matches.has(i)||matches.get(i).loss<x.loss)matches.set(i,x)
+  }))
+  let topic=[...themes].sort((a,b)=>b[1].size-a[1].size)[0]
+  let speeds=[...new Set(list.map(g=>g.speed))]
+  let stats=speeds.map(speed=>{
+   let group=list.filter(g=>g.speed==speed)
+   let dated=group.filter(g=>g.stamp)
+   let n=Math.min(10,Math.floor(dated.length/2)),change=''
+   if(n>=3){
+    let a=reportAverage(dated.slice(0,n)),b=reportAverage(dated.slice(n,n*2))
+    change='<small>Last '+n+' · '+a+'% &nbsp; Previous '+n+' · '+b+'%</small>'
+   }
+   return '<div class="pace"><span>'+esc(speed)+' · '+group.length+'</span><b>'+reportAverage(group)+'%</b><progress value="'+reportAverage(group)+'" max="100"></progress>'+change+'</div>'
+  }).join('')
+  let suggestion=''
+  if(topic){
+   let [skill,matches]=topic
+   suggestion='<section class="note"><h3>'+esc(skill)+'</h3><p>'+(matches.size>1?'This idea was available after a slip in '+matches.size+' different games.':'Here’s one position to revisit. One example is too little to call a pattern.')+'</p>'+[...matches].map(([i,m])=>'<button class="turn" onclick="openSource(\''+list[i].key+'\','+m.ply+')">Try '+esc(m.move)+' vs '+esc(list[i].opponent)+' ↗</button>').join('')+'</section>'
+  }
+  $('report').innerHTML='<div class="row"><h3>'+list.length+' review'+(list.length==1?'':'s')+'</h3><b class="green push">'+reportAverage(list)+'% accuracy</b></div>'+stats+suggestion+intro+
+  '<details><summary>Included reviews ('+list.length+')</summary>'+list.map(g=>'<button class="turn" onclick="openSource(\''+g.key+'\')">vs '+esc(g.opponent)+' · '+esc(g.speed)+' · '+reportAverage([g])+'%</button>').join('')+'</details>'
+ }catch(e){$('report').textContent=e.message}
+}
+function progressSettings(){
+ $('progressDialog').close();$('games').close();preferences().then(()=>$('optcontext').focus())
+}
+async function openSource(key,ply){
+ let data=await request('/game/'+key)
+ for(let id of ['progressDialog','games','history'])$(id).close()
+ game=data;flip=!!perspective()
+ go(ply==null?0:ply+1,ply==null?0:1)
+ if(ply!=null)retry(rows()[ply])
+}
+function schedulePractice(t,solved){
+ let ply=rows().indexOf(t)
+ if(ply<0)return
+ request('/practice',{raw:game.raw,ply,solved}).catch(()=>{})
+}
+async function duePractice(){
+ let result=await request('/practice',{action:'due'})
+ let due=result.items.filter(r=>r.due<=Date.now()/1000)
+ $('due').innerHTML=result.items.length?'<details '+(due.length?'open':'')+'><summary>Practice queue · '+due.length+' due</summary>'+
+ result.items.map((r,i)=>'<div class="row"><button class="turn" onclick="openSource(\''+r.key+'\','+r.ply+')">'+sideName(r.side)+' · Move '+r.num+'<small>'+(r.due<=Date.now()/1000?'Due now':new Date(r.due*1000).toLocaleString())+'</small></button><button class="push" data-forget="'+i+'">Remove</button></div>').join('')+'</details>':''
+ $('due').querySelectorAll('[data-forget]').forEach(b=>b.onclick=async()=>{
+  let {key,ply}=result.items[+b.dataset.forget]
+  await request('/practice',{action:'forget',key,ply});duePractice()
+ })
+}
 let shelfKey='',shelfPage=0,shelfTicket=0,shelfTimer
 const connected=()=>['chesscom','lichess'].filter(k=>cfg[k])
 function updateGames(){ $('gamesBtn').hidden=!connected().length }
 let flags={}
 function tick(enabled,title){
- return '<label class="context" title="Include in context · Coming soon"><input type="checkbox" aria-label="Include '+esc(title)+' in context" '+(enabled?'checked':'')+'><span>Context <small>Coming soon</small></span></label>'
+ return '<label class="context" title="Include in local progress when enabled in Settings"><input type="checkbox" aria-label="Include '+esc(title)+' in context" '+(enabled?'checked':'')+'><span>Context</span></label>'
 }
 async function setFlag(input,provider,id=''){
  let value=input.checked
@@ -720,7 +820,7 @@ function gameRow(g,i){
  let win=g.players[side][0].toLowerCase()!=cfg[shelfKey].toLowerCase()?'PGN':result[side]===1?'Win':result[side]===0?'Loss':result[side]=='½'?'Draw':'Other'
  let date=!g.stamp?'Date unknown':new Date(g.stamp*1000).toLocaleDateString(undefined,{year:'numeric',month:'short',day:'numeric'})
  let reason=({win:'Win',resigned:'Resignation',resign:'Resignation',checkmated:'Checkmate',mate:'Checkmate',timeout:'Time',outoftime:'Time',agreed:'Agreed draw',repetition:'Repetition',insufficient:'Insufficient material'})[g.reason]||g.reason
- return '<article class="gameRow">'+mini(g.end)+'<div class="gameInfo"><div class="match">'+g.players.map(([name,elo],j)=>'<div class="row"><span class="dot '+(j?'black':'')+'"></span><b>'+esc(name)+'</b><small>'+esc(elo)+'</small><b class="push">'+result[j]+'</b></div>').join('')+'</div><div class="gameMeta">'+(g.bot?'<b class="green">BOT · </b>':'')+esc(g.opening)+' · '+g.moves+' moves · '+esc(reason)+'</div></div><div class="gameWhen"><b class="'+win+'">'+win+'</b> · '+esc(g.speed)+' · '+clockLabel(g.tc)+'<br>'+date+'</div><div class="gameTools"><button data-game="'+i+'" '+(g.valid?'':'disabled title="This game type cannot be reviewed"')+'>'+(g.valid?'Review':'View only')+'</button>'+tick(g.include,'game')+'</div></article>'
+ return '<article class="gameRow">'+mini(g.end)+'<div class="gameInfo"><div class="match">'+g.players.map(([name,elo],j)=>'<div class="row"><span class="dot '+(j?'black':'')+'"></span><b>'+esc(name)+'</b><small>'+esc(elo)+'</small><b class="push">'+result[j]+'</b></div>').join('')+'</div><div class="gameMeta">'+(g.kind=='test'?'<b class="green">BOT TEST · </b>':g.kind=='practice'?'<b class="green">BOT PRACTICE · </b>':'')+esc(g.opening)+' · '+g.moves+' moves · '+esc(reason)+'</div></div><div class="gameWhen"><b class="'+win+'">'+win+'</b> · '+esc(g.speed)+' · '+clockLabel(g.tc)+'<br>'+date+'</div><div class="gameTools"><button data-game="'+i+'" '+(g.valid?'':'disabled title="This game type cannot be reviewed"')+'>'+(g.valid?'Review':'View only')+'</button>'+'<div class="row">'+tick(g.include,'game')+'<button class="moreGame push" data-manage="'+i+'" title="Export, classify or delete" aria-label="Manage game">•••</button></div></div></article>'
 }
 async function fetchGames(opts={}){
  clearTimeout(shelfTimer)
@@ -737,6 +837,7 @@ async function fetchGames(opts={}){
  $('gRows').innerHTML=d.games.map(gameRow).join('')||'<p style="padding:25px">'+(d.busy?'Downloading public games…':'No matching games in this archive.')+'</p>'
  if(!opts.poll)$('gRows').scrollTop=0
  $('gRows').querySelectorAll('.context input').forEach((box,i)=>{let provider=shelfKey;box.onchange=()=>setFlag(box,provider,d.games[i].id)})
+ for(let b of $('gRows').querySelectorAll('[data-manage]'))b.onclick=()=>manageGame(d.games[+b.dataset.manage],shelfKey)
  for(let b of $('gRows').querySelectorAll('[data-game]'))b.onclick=async()=>{
   let key=shelfKey
   try{
@@ -757,7 +858,7 @@ async function library(){
  $('saved').innerHTML=a.map(g=>'<button class="wide" onclick="loadGame(\''+g.key+'\')">'+g.players.map(p=>esc(p.name)).join(' vs ')+' · '+esc(g.result)+'<small>'+esc(g.tc)+'</small></button>').join('')||'No matching games. Check your accounts in Settings.'
  }
  $('mine').onchange=show;show()
- $('history').showModal()
+ $('history').showModal();duePractice()
 }
 async function loadGame(key){game=await request('/game/'+key);$('history').close();flip=!!perspective();go(0,0)}
 const path=d=>'<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="'+d+'"/></svg>'
@@ -896,31 +997,33 @@ function variationView(){
 }
 function undoLine(){if(!busy){branch.pop();while(branch.at(-1)?.seed)branch.pop();render()}}
 function checkTry(correct){
- if(correct){let t=training;go(at+1,1);$('content').insertAdjacentHTML('afterbegin','<b class="green">Correct! '+t.best+' was the top choice.</b>')}
- else $('hint').textContent='That was a legal alternative, but not Stockfish’s first choice. '+training.hint
+ if(correct){let t=training;schedulePractice(t,!training.assisted);go(at+1,1);$('content').insertAdjacentHTML('afterbegin','<b class="green">Correct! '+t.best+' was the top choice.</b>')}
+ else {training.assisted=true;schedulePractice(training,false);$('hint').textContent='Compare the opponent’s reply to that move. '+training.hint}
 }
-function retry(){
+function retry(explicit){
  let a=rows().filter(r=>r.side==perspective()&&r.loss>=5&&!r.forced)
- let target=(current()?.loss>=5||current()?.label=='Miss'||current()?.label=='Mistake')?current():a.length?worst(a):worst(rows())
+ let target=explicit||((current()?.loss>=5||current()?.label=='Miss'||current()?.label=='Mistake')?current():a.length?worst(a):worst(rows()))
  let index=rows().indexOf(target)
- go(index,1);training=target;flip=!!target.side;board()
- $('content').innerHTML='<h2>Find the best move</h2><p>'+sideName(target.side)+' to play · move '+target.num+'</p><p>Play on the board or enter your answer below.</p><form id="try" class="row"><input autocomplete="off" id="guess" placeholder="Enter notation, e.g. Nf3"><button class="primary">Check</button></form><button id="giveHint">Get a hint</button><p id="hint"></p><button id="reveal">Show review</button>'
+ go(index,1);training=target;training.assisted=false;flip=!!target.side;board()
+ $('content').innerHTML='<h2>Find the best move</h2><p>'+sideName(target.side)+' to play · move '+target.num+'</p><p>Play on the board or enter your answer below.</p><form id="try" class="row"><input autocomplete="off" id="guess" placeholder="Enter notation, e.g. Nf3"><button class="primary">Check</button></form><button id="giveHint">Get a hint</button><p id="hint" role="status"></p><button id="reveal">Show review</button><small>Retries appear in History. A hint or a miss schedules another try in 10 minutes. Unaided solves increase the interval.</small>'
  let count=0
  $('giveHint').onclick=()=>{
+  target.assisted=true
   $('hint').textContent=count?target.clue:target.hint
   $('giveHint').textContent=count?'Hints shown':'Another hint'
   $('giveHint').disabled=!!count;count++
  }
- $('reveal').onclick=()=>go(index+1,1)
+ $('reveal').onclick=()=>{schedulePractice(target,false);go(index+1,1)}
  $('try').onsubmit=e=>{
  e.preventDefault()
  const clean=s=>s.trim().replace(/[+#]/g,'').replaceAll('0','O')
  if(clean($('guess').value)==clean(target.best)||clean($('guess').value)==target.solution)checkTry(true)
- else $('hint').textContent=target.hint
+ else checkTry(false)
  }
 }
-function exportPGN(){
- const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([game.raw],{type:'application/x-chess-pgn'}));a.download='knightnote.pgn';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)
+function exportPGN(){downloadPGN(game.raw)}
+function downloadPGN(raw){
+ const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([raw],{type:'application/x-chess-pgn'}));a.download='knightnote.pgn';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)
 }
 function nextError(){let a=rows().findIndex((r,i)=>i>=at&&r.loss>=5);if(a<0)a=rows().findIndex(r=>r.loss>=5);if(a<0)a=rows().indexOf(worst(rows()));go(a+1,1)}
 function worst(a){return a.reduce((x,y)=>x.loss>y.loss?x:y)}
@@ -1650,23 +1753,23 @@ def account(provider):
     return provider+':'+name,name,cfg.get(provider+'Sync')!='off'
 
 def bot_headers(h):
-    return (any(h.get(c+'Title')=='BOT' or h.get(c+'Type','').lower()=='program' for c in ('White','Black')) or
-            '/game/computer/' in h.get('Link','') or 'vs computer' in h.get('Event','').lower() or ' vs stockfish' in h.get('Event','').lower())
+    return (any(h.get(c+'Title','').upper()=='BOT' or h.get(c+'Type','').lower() in ('program','computer','bot') for c in ('White','Black')) or
+            '/game/computer/' in h.get('Link','').lower() or bool(re.search(r'\bvs\.? (computer|stockfish|bot)\b',h.get('Event',''),re.I)))
 
 def game_record(provider,x):
     lichess=provider=='lichess'
-    pgn=x.get('pgn','')
+    pgn=x.get('pgn') or ''
     h=dict(re.findall(r'^\[(\w+) "([^"]*)"\]',pgn,re.M))
-    players=x['players'] if lichess else x
+    players=(x.get('players') or {}) if lichess else x
     def player(c):
-        obj=players.get(c.lower(),{})
-        return [obj.get('username') or obj.get('user',{}).get('name') or h.get(c,'Guest'),obj.get('rating') or h.get(c+'Elo','')]
+        obj=players.get(c.lower()) or {}
+        return [obj.get('username') or (obj.get('user') or {}).get('name') or obj.get('name') or ('Stockfish level '+str(obj['aiLevel']) if 'aiLevel' in obj else '') or h.get(c,'Guest'),obj.get('rating') or h.get(c+'Elo','')]
     variant=x.get('variant',x.get('rules','chess'))
     normal=variant in ('standard','chess','fromPosition','chess960')
     if variant=='chess960':h['Opening']='Chess960'
-    end=x.get('fen','').split(' ')[0]
-    opening=h.get('Opening') or x.get('opening',{}).get('name','')
-    moves=len(x.get('moves','').split())
+    end=(x.get('fen') or '').split(' ')[0]
+    opening=h.get('Opening') or (x.get('opening') or {}).get('name','')
+    moves=len((x.get('moves') or '').split())
     valid=False
     if pgn and normal:
         try:
@@ -1685,17 +1788,18 @@ def game_record(provider,x):
     if not re.fullmatch('[prnbqkPRNBQK1-8/]+',end):end=''
     result=h.get('Result','*')
     if lichess:
-        stamp=x['createdAt']//1000
-        key=x['id']
+        stamp=int(x.get('createdAt') or x.get('lastMoveAt') or 0)//1000
+        key=x.get('id')
         if result=='*':result={'white':'1-0','black':'0-1'}.get(x.get('winner'),'1/2-1/2' if x.get('status') in ('draw','stalemate') else '*')
         reason=x.get('status','')
     else:
-        stamp=x['end_time']
-        key=x.get('uuid') or x['url']
-        reason=next((x[c]['result'] for c in ('white','black') if x[c]['result']!='win'),'')
+        stamp=int(x.get('end_time') or x.get('start_time') or 0)
+        key=x.get('uuid') or x.get('url')
+        reason=next((p.get('result') for p in (x.get('white') or {},x.get('black') or {}) if p.get('result') not in (None,'win')),'')
+    key=key or hashlib.sha256((pgn or json.dumps(x,sort_keys=True)).encode()).hexdigest()
     info=dict(id=key,players=[player('White'),player('Black')],end=end,opening=opening or h.get('known') or h.get('ECO') or variant,
               moves=(moves+1)//2,result=result,reason=reason,tc=x.get('time_control') or h.get('TimeControl','?'),valid=valid,stamp=stamp)
-    info['bot']=bool(any(p.get('user',{}).get('title')=='BOT' or 'aiLevel' in p for p in (players.get('white',{}),players.get('black',{}))) or
+    info['bot']=bool(any((p.get('user') or {}).get('title')=='BOT' or p.get('title')=='BOT' or p.get('is_bot') or 'aiLevel' in p for p in (players.get('white') or {},players.get('black') or {})) or
                      bot_headers(h))
     info.update(speed=speed_name(info['tc']),variant='Chess960' if variant=='chess960' else 'Standard' if normal else 'Other')
     return key,stamp,json.dumps(info),pgn
@@ -1729,7 +1833,8 @@ def sync_games(provider,key,name,last):
     def batch(records):
         if account(provider)!=(key,name,True): raise ValueError('Sync stopped. Check connection settings.')
         with database() as db:
-            db.executemany('INSERT OR REPLACE INTO games VALUES(?,?,?,?,?)',[(key,*r) for r in records])
+            db.executemany('INSERT OR REPLACE INTO games SELECT ?,?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM removed WHERE account=? AND game=?)',
+                           [(key,*r,key,r[0]) for r in records])
     try:
         if provider=='chesscom':
             root='https://api.chess.com/pub/player/'+name+'/games/'
@@ -1768,6 +1873,106 @@ def context_flags():
         return {k: not db.execute("SELECT 1 FROM context_off WHERE account=? AND game=''",(k+':'+cfg[k].strip().lower(),)).fetchone()
                 for k in ('chesscom','lichess') if cfg.get(k)}
 
+# Only completed local reviews count towards progress. Match both players,
+# initial board and every ply. Ignore ambiguous matches and duplicate reviews.
+with database() as db:
+    db.execute('CREATE TABLE IF NOT EXISTS game_kind(account TEXT,game TEXT,kind TEXT,PRIMARY KEY(account,game))')
+    db.execute('CREATE TABLE IF NOT EXISTS removed(account TEXT,game TEXT,PRIMARY KEY(account,game))')
+    db.execute('CREATE TABLE IF NOT EXISTS retries(review TEXT,ply INTEGER,streak INTEGER,due INTEGER,PRIMARY KEY(review,ply))')
+
+def game_kind(db,key,game):
+    found=db.execute('SELECT kind FROM game_kind WHERE account=? AND game=?',(key,game['id'])).fetchone()
+    return found[0] if found else 'practice' if game.get('bot') else 'human'
+
+def archive_manage(req):
+    key,name,_=account(req['provider'])
+    gid=req['id']
+    with database() as db:
+        if not db.execute('SELECT 1 FROM games WHERE account=? AND id=?',(key,gid)).fetchone():raise ValueError('Game no longer available.')
+        if req['action']=='remove':
+            db.execute('DELETE FROM games WHERE account=? AND id=?',(key,gid))
+            db.execute('DELETE FROM game_kind WHERE account=? AND game=?',(key,gid))
+            db.execute('INSERT OR IGNORE INTO removed VALUES(?,?)',(key,gid))
+        elif req['action']=='kind' and req['kind'] in ('human','practice','test'):
+            db.execute('INSERT OR REPLACE INTO game_kind VALUES(?,?,?)',(key,gid,req['kind']))
+        else:raise ValueError('Unknown archive action.')
+    return dict(ok=True)
+
+def review_matches(raw,g):
+    try:
+        pgn=chess.pgn.read_game(io.StringIO(raw))
+        saved=chess.pgn.read_headers(io.StringIO(g['raw']))
+        if not pgn or pgn.errors or not saved:return False
+        a=pgn.board();b=saved.board()
+        if (a.chess960,a.fen())!=(b.chess960,b.fen()):return False
+        if pgn.headers.get('Date','?') not in ('?','????.??.??') and saved.get('Date','?') not in ('?','????.??.??') and pgn.headers['Date']!=saved['Date']:return False
+        return [x.uci() for x in pgn.mainline_moves()]==[r['uci'] for r in g['rows']]
+    except (ValueError,IndexError,KeyError,AttributeError):return False
+
+def progress_report(req):
+    provider=req['provider']
+    key,name,_=account(provider)
+    cfg=settings()
+    if cfg.get('context')!='on':return dict(hold='Turn on Local progress in Settings → General to use the reviews you include.')
+    if cfg.get(provider+'History')=='off':return dict(hold='Allow this account in My games in Settings → Accounts first.')
+    if not context_flags().get(provider):return dict(hold='This account is excluded. Check Context next to the account in Games to include it.')
+    reports=[]
+    seen=set()
+    with database() as db:
+        query="""SELECT id,info,pgn FROM games WHERE account=? AND lower(json_extract(info,'$.players[0][0]'))=?
+                   AND lower(json_extract(info,'$.players[1][0]'))=?"""
+        excluded={x[0] for x in db.execute('SELECT game FROM context_off WHERE account=?',(key,))}
+        for f in sorted(HISTORY.glob('*.json'),key=lambda f:f.stat().st_mtime,reverse=True):
+            try:
+                g=json.loads(f.read_text())
+                players=[p['name'].lower() for p in g['players']]
+                if players.count(name)!=1:continue
+                side=players.index(name)
+                candidates=[(gid,json.loads(data)) for gid,data,raw in db.execute(query,(key,*players)) if review_matches(raw,g)]
+                if len(candidates)!=1:continue
+                gid,info=candidates[0]
+                if gid in seen or gid in excluded:continue
+                seen.add(gid)
+                kind=game_kind(db,key,info)
+                if kind!=req.get('kind','human'):continue
+                speed=g.get('speed',speed_name(g.get('tc','?')))
+                if req.get('speed') and req['speed']!=speed:continue
+                rows=enrich(g)['rows']
+                own=[(i,r) for i,r in enumerate(rows) if r['side']==side]
+                if not own:continue
+                mistakes=[dict(ply=i,move=str(r['num'])+('…' if side else '.')+r['san'],theme=r['theme'],skill=r['bestTheme'],loss=r['loss'])
+                          for i,r in own if not r['forced'] and r['label']!='Book' and (r['loss']>=5 or r['label']=='Miss')]
+                reports.append(dict(key=f.stem,opponent=g['players'][1-side]['name'],side=side,stamp=info.get('stamp') or 0,speed=speed,
+                                    variant=info.get('variant','Standard'),accuracy=[r['acc'] for i,r in own],mistakes=mistakes))
+            except (OSError,KeyError,IndexError,TypeError,ValueError):continue
+    reports.sort(key=lambda r:r['stamp'],reverse=True)
+    return dict(reports=reports)
+
+def practice_log(req):
+    with database() as db:
+        if req.get('action')=='due':
+            due=[]
+            for key,ply,streak,when in db.execute('SELECT review,ply,streak,due FROM retries ORDER BY due'):
+                f=HISTORY/(key+'.json')
+                if not f.is_file():continue
+                try:
+                    g=json.loads(f.read_text());r=g['rows'][ply]
+                    due.append(dict(key=key,ply=ply,streak=streak,due=when,num=r['num'],side=r['side'],opening=g['opening']))
+                except (ValueError,IndexError,KeyError):continue
+            return dict(items=due)
+        if req.get('action')=='forget':
+            db.execute('DELETE FROM retries WHERE review=? AND ply=?',(req['key'],req['ply']))
+            return {}
+        key=hashlib.sha256(req['raw'].encode()).hexdigest()
+        f=HISTORY/(key+'.json')
+        ply=req['ply']
+        if not f.is_file() or not 0<=ply<len(json.loads(f.read_text())['rows']):return {}
+        previous=db.execute('SELECT streak FROM retries WHERE review=? AND ply=?',(key,ply)).fetchone()
+        streak=min(5,(previous[0] if previous else 0)+1) if req.get('solved') else 0
+        delay=[600,86400,259200,604800,1209600,2592000][streak]
+        db.execute('INSERT OR REPLACE INTO retries VALUES(?,?,?,?)',(key,ply,streak,int(time.time())+delay))
+        return dict(delay=delay)
+
 def archive_action(req):
     key,name,_=account(req['provider'])
     with database() as db:
@@ -1801,6 +2006,7 @@ def archive_action(req):
                 info=dict(id=gid,players=[[p['name'],p['elo']] for p in data['players']],end=start.board_fen(),opening=opening or h.get('Opening',data['variant']),
                           moves=(len(moves)+1)//2,result=result,reason='Local import',tc=data['tc'],valid=True,stamp=stamp,
                           speed=data['speed'],variant=data['variant'],bot=True)
+                db.execute('DELETE FROM removed WHERE account=? AND game=?',(key,gid))
                 added+=db.execute('INSERT OR IGNORE INTO games VALUES(?,?,?,?,?)',(key,gid,stamp,json.dumps(info),data['raw'])).rowcount
             except (ValueError,KeyError,IndexError):skipped+=1
         return dict(added=added,skipped=skipped)
@@ -1845,6 +2051,7 @@ def games_api(req):
         records=db.execute('SELECT info'+query+' ORDER BY stamp '+order+',id LIMIT 20 OFFSET ?',args+[page*20])
         games=[json.loads(r[0]) for r in records]
         for game in games:
+            game['kind']=game_kind(db,key,game)
             game['include']=not db.execute('SELECT 1 FROM context_off WHERE account=? AND game=?',(key,game['id'])).fetchone()
         return dict(games=games,count=count,page=page,enabled=enabled,busy=job.get('busy',False),
                     status=job.get('status') or ('Saved locally' if last else 'Ready') if enabled else 'Public downloads off · cached games only')
@@ -1892,7 +2099,7 @@ class Server(BaseHTTPRequestHandler):
             self.send({})
             threading.Thread(target=self.server.shutdown).start()
             return
-        if self.path not in ('/analyze','/settings','/auth','/variation','/games','/rescore','/archive-action','/focus','/benchmark'): return self.send_error(404)
+        if self.path not in ('/analyze','/settings','/auth','/variation','/games','/rescore','/archive-action','/focus','/benchmark','/report','/practice','/manage'): return self.send_error(404)
         try:
             size=int(self.headers['Content-Length'])
             if not 0<size<=(5000000 if self.path=='/archive-action' else 500000):
@@ -1904,6 +2111,9 @@ class Server(BaseHTTPRequestHandler):
                 result=enrich(json.loads(f.read_text()))
                 if state['game'] and state['game']['raw']==req['raw']:state.update(game=result)
                 return self.send(result)
+            if self.path=='/report':return self.send(progress_report(req))
+            if self.path=='/practice':return self.send(practice_log(req))
+            if self.path=='/manage':return self.send(archive_manage(req))
             if self.path=='/archive-action':return self.send(archive_action(req))
             if self.path=='/games':return self.send(games_api(req))
             if self.path=='/variation':return self.send(variation(req))
@@ -1913,7 +2123,7 @@ class Server(BaseHTTPRequestHandler):
             if self.path=='/settings':
                 with lock:
                     cfg=settings()
-                    for key in ('alias','chesscom','other','side','depth','speed','bar','input','model','arrows'):
+                    for key in ('alias','chesscom','other','side','depth','speed','bar','input','model','arrows','context'):
                         if key in req: cfg[key]=str(req[key])[:80]
                     for provider in ('google','lichess','chesscom'):
                         for use in ('Match','History','Sync'):
