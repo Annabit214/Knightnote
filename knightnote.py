@@ -60,7 +60,7 @@ def install():
     ENGINE.with_suffix('.tmp').replace(ENGINE)
     archive.unlink()
 
-VERSION='0.5.0'
+VERSION='0.5.1'
 def local_request(path,data=None,timeout=4):
     # Do not route local commands through a system proxy.
     op=urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -742,7 +742,9 @@ main:has(#stage[hidden]){display:block;max-width:470px;margin-top:12vh}main:has(
 <input id="optalias" placeholder="Your player name"><input id="optother" placeholder="Other chess username">
 <label>Review perspective<select id="optside"><option value="auto">Match my name, otherwise winner or White</option><option value="0">White</option><option value="1">Black</option></select></label>
 <label>Next slip<select id="optslips"><option value="both">Show both sides</option><option value="mine">My review side only</option><option value="0">White only</option><option value="1">Black only</option></select></label>
-<label>Game rating<select id="optanchor"><option value="on">Include PGN rating when available</option><option value="off">Game only · Lichess scale</option></select></label><label>Move rating model<select id="optmodel"><option value="builtin">Built-in</option><option value="local">Local models when available</option></select></label><small id="modelInfo"></small><label>Default search<select id="optdepth"><option value="6000">Quick</option><option value="30000">Balanced</option><option value="150000">Deep</option><option value="500000">Expert</option></select></label>
+<label>Game rating<select id="optanchor"><option value="on">Include PGN rating when available</option><option value="off">Game only · Lichess scale</option></select></label><label>Beginner calibration<select id="optpool"><option value="auto">Auto · human PGN below 1200</option><option value="off">Off · general model</option><option value="0">White only</option><option value="1">Black only</option><option value="both">Both sides</option></select></label>
+<small>Auto requires PGN ratings enabled. Bot games ignore header ratings. The beginner profile favors lower ratings for built-in estimates and can underrate stronger players.</small>
+<label>Move rating model<select id="optmodel"><option value="builtin">Built-in</option><option value="local">Local models when available</option></select></label><small id="modelInfo"></small><label>Default search<select id="optdepth"><option value="6000">Quick</option><option value="30000">Balanced</option><option value="150000">Deep</option><option value="500000">Expert</option></select></label>
 <button onclick="benchmark()" id="bench">Test this computer</button><small id="benchResult" role="status">Measure Stockfish speed for a suggested search setting.</small>
 <label>Move pieces<select id="optinput"><option value="both">Click or drag</option><option value="click">Click then click</option><option value="drag">Drag only</option></select></label><label>Playback<select id="optspeed"><option value="1800">Slow</option><option value="950">Normal</option><option value="450">Fast</option></select></label>
 <label>Local progress<select id="optcontext"><option value="off">Off</option><option value="on">Use included reviews for practice suggestions</option></select></label><small>Only matched games you include are used. Human games, bot practice and bot tests are kept separate.</small><label>Engine arrows<select id="optarrows"><option value="show">Show suggestions and threats</option><option value="hide">Hide arrows</option></select></label><label>Evaluation bar<select id="optbar"><option value="show">Show</option><option value="hide">Hide</option></select></label>
@@ -821,20 +823,40 @@ function average(a){
  const mean=a.reduce((s,r)=>s+r.acc,0)/a.length,harmonic=a.length/a.reduce((s,r)=>s+1/(5+r.acc),0)-5
  return ((mean+harmonic)/2).toFixed(1)
 }
+function usePrior(i){
+ const elo=+game.players[i]?.elo
+ return !game.botGame&&cfg.anchor!='off'&&elo>0&&elo<4000
+}
+function beginner(i){
+ const mode=cfg.pool||'auto'
+ return mode=='auto'?usePrior(i)&&+game.players[i].elo<1200:mode=='both'||mode===String(i)
+}
+function moveRating(r){return beginner(r.side)&&r.lower?r.lower.value:r.elo}
+function ratingContext(){
+ let info=[]
+ if(game.speed=='Unknown')info.push('Unknown speed · clockless '+(game.variant=='Chess960'?'Chess960':'Rapid')+' estimate')
+ if(game.botGame)info.push('Bot game · header ratings ignored')
+ const sides=[0,1].filter(i=>beginner(i)&&game.performance?.[i]?.lower)
+ if(sides.length)info.push('Beginner profile · '+sides.map(sideName).join(' & '))
+ return info.length?'<small>'+info.join(' · ')+'</small>':''
+}
 function rating(a,i){
  let p=game.performance?.[i]
  if(!p)return '—'
  let prior=+game.players[i].elo,w=a.length/(a.length+40)
- let score=cfg.anchor!='off'&&prior>0&&prior<4000?w*p.value+(1-w)*prior:p.value
+ let value=beginner(i)&&p.lower?p.lower.value:p.value
+ let score=usePrior(i)?w*value+(1-w)*prior:value
  return '≈ '+Math.round(score/25)*25
 }
 function estimated(){
  let summary=(game.performance||[]).map((p,i)=>{
   if(!p)return '<p>'+sideName(i)+' needs at least eight moves after move 10 from a supported starting position and speed.</p>'
   let anchor=+game.players[i].elo
-  return '<p><b>'+sideName(i)+'</b> · Game-only estimate '+p.value+' on the Lichess scale · '+p.format+' · '+(p.clock?'with clocks':'without clocks')+'. Average error on '+p.validation.toLocaleString()+' held-out player results was '+p.mae+' points. In this group, the model averaged '+p.beginnerBias+' points high below 1200. '+(cfg.anchor!='off'&&anchor>0&&anchor<4000?'Played like also gives the PGN rating of '+anchor+' a weight of 40 moves.':'')+'</p>'
+  const low=beginner(i)&&p.lower
+  const calibration=low?' Beginner estimate '+low.value+' before PGN weighting. Average error was '+low.mae+' points across '+low.n+' player results below 1200. ':''
+  return '<p><b>'+sideName(i)+'</b> · General game-only estimate '+p.value+' on the Lichess scale · '+p.format+' · '+(p.clock?'with clocks':'without clocks')+'. Average error on '+p.validation.toLocaleString()+' held-out player results was '+p.mae+' points. In this group, the model averaged '+p.beginnerBias+' points high below 1200. '+calibration+(usePrior(i)?'Played like also gives the PGN rating of '+anchor+' a weight of 40 moves.':'')+'</p>'
  }).join('')
- return '<details class="estimates"><summary>Game rating and uncertainty</summary>'+summary+'<p>Played like is a rough guide for this game. Rating pools differ. The benchmark tends to overestimate beginners and underestimate experts. PGN weighting is a heuristic. It has no independent error estimate.</p></details>'
+ return '<details class="estimates"><summary>Game rating and uncertainty</summary>'+summary+'<p>Played like is a rough guide for this game. Benchmarks use human Lichess games. Bot strength and untimed play are outside that test. Rating pools differ. The benchmark tends to overestimate beginners and underestimate experts. PGN weighting is a heuristic. It has no independent error estimate.</p></details>'
 }
 function comparisons(r){
  if(!r.rates?.some(a=>a[0]))return ''
@@ -846,6 +868,7 @@ function comparisons(r){
 }
 function cohort(r){
  if(r.elo==null)return '<small>'+(r.forced?'Only legal move':r.label=='Book'?'Opening theory':r.phase=='Opening'?'No individual rating in the opening':'No estimate for this speed or starting position')+'</small>'
+ if(beginner(r.side)&&r.lower)return '<p><b class="green">Beginner estimate ≈ '+r.lower.value+'</b> · general estimate '+r.elo+' on the Lichess scale. Average error was '+r.lower.mae+' points over '+r.lower.n+' decisions below 1200 in this group. A single move is weak evidence.</p><p>Estimated slip risk '+r.risk+'% · '+r.choices.length+' legal moves · '+r.gap+' point gap between the top two.</p>'+comparisons(r)
  return '<p><b class="green">Move estimate ≈ '+r.elo+' · Lichess scale</b><br>'+esc(r.source)+' · '+(r.clockModel?'with clock':'without clock')+' · average error '+r.mae+' points'+(r.error80?'. 80% of test errors fell within about '+r.error80+' points.':'')+'</p>'+
  '<p>Estimated chance of a slip before the move · '+r.risk+'%. A slip here means losing at least five percentage points of winning chances. '+(r.decisionModel?'The estimate uses the time control, evaluation and earlier decisions by both players. ':'')+'There were '+r.choices.length+' legal moves and a '+r.gap+' point gap between the top two.</p>'+
  '<p>One move is weak evidence. Estimates often run high below 1200 and low above 2000.'+(r.beginnerBias?' In this group, the model averaged '+r.beginnerBias+' points high below 1200.':'')+'</p>'+comparisons(r)
@@ -1073,7 +1096,7 @@ function explain(r){
  let accessible=!branch.length
  return note(r)+
  (accessible?'<div class="planRow"><button class="plan" onclick="look(0,0)">Before</button>'+plans.map((p,i)=>planButton(p,i)).join('')+'</div>':'')+
- '<div class="row dataRow"><details><summary>'+r.acc+'% accuracy'+(r.elo?' · ≈ '+r.elo+' Elo':'')+(r.loss>=2?' · −'+Math.round(r.loss)+' pp':'')+(r.engine?.uncertain?' · provisional':'')+'</summary><p>'+esc(searchDetail(r))+'</p><p>'+r.phase+(r.seconds!=null?' · '+r.seconds+'s':'')+(r.loss>=2?' · '+r.loss+' percentage points of estimated winning chances lost':'')+'</p>'+cohort(r)+(accessible?'<button class="turn" onclick="localLink(null,at,this)">Copy local link to this move</button>':'')+'</details>'+
+ '<div class="row dataRow"><details><summary>'+r.acc+'% accuracy'+(r.elo?' · ≈ '+moveRating(r)+' Elo':'')+(r.loss>=2?' · −'+Math.round(r.loss)+' pp':'')+(r.engine?.uncertain?' · provisional':'')+'</summary><p>'+esc(searchDetail(r))+'</p><p>'+r.phase+(r.seconds!=null?' · '+r.seconds+'s':'')+(r.loss>=2?' · '+r.loss+' percentage points of estimated winning chances lost':'')+'</p>'+cohort(r)+(accessible?'<button class="turn" onclick="localLink(null,at,this)">Copy local link to this move</button>':'')+'</details>'+
  (accessible?'<button class="turn push" id="deepen" '+(searching?'disabled':'')+' onclick="deeper()">'+(searching?'Searching…':focusMove?'Original review':'Go deeper')+'</button>':'')+'</div>'+
  (focusError?'<small role="alert">'+esc(focusError)+'</small>':'')+(focusMove?'<small>Focused search · 2M nodes per position. The saved game is unchanged.</small>':'')
 }
@@ -1156,7 +1179,7 @@ const categories=[['Opening',r=>r.phase=='Opening'],['Tactics',r=>r.tactic],['St
 function skills(){return categories.map(([l,f])=>columns(l,a=>{let g=a.filter(r=>!r.forced&&f(r));return '<button class="skill" title="'+g.length+(g.length==1?' move':' moves')+' · review biggest drop" '+(g.length?'onclick="go('+(rows().indexOf(worst(g))+1)+',1)"':'disabled')+'>' + average(g)+(tab==2&&g.length?' <small>('+g.length+')</small>':'')+'</button>'})).join('')}
 function overview(){
  let labels=Object.keys(icons).map(l=>columns('<button title="'+why[l]+'" onclick="jump(\''+l+'\')">'+badge(l)+l+'</button>',a=>'<strong style="color:'+icons[l][1]+'">'+a.filter(r=>r.label==l).length+'</strong>')).join('')
- return '<div><div class="opening">'+esc(game.speed||'Unknown')+' · '+esc(game.opening)+'</div>'+summary()+'</div>'+graph()+'<div class="grid">'+players()+accuracy()+'</div><div class="grid labels">'+labels+'</div><div class="grid divider">'+strengths()+'</div><div class="grid mini">'+skills()+'</div><div class="row actions"><button onclick="go(at,2)">More stats</button><button class="primary" onclick="go(1,1)">Start review →</button></div>'
+ return '<div><div class="opening">'+esc(game.speed||'Unknown')+' · '+esc(game.opening)+'</div>'+summary()+'</div>'+graph()+'<div class="grid">'+players()+accuracy()+'</div><div class="grid labels">'+labels+'</div><div class="grid divider">'+strengths()+'</div>'+ratingContext()+'<div class="grid mini">'+skills()+'</div><div class="row actions"><button onclick="go(at,2)">More stats</button><button class="primary" onclick="go(1,1)">Start review →</button></div>'
 }
 let measurements=[]
 function inspectMeasure(n){
@@ -1191,7 +1214,7 @@ function stats(){
  const clocks=rows().some(r=>r.lowTime!=null)
  const timeText='Low time means 10% or less of the initial time, capped at 60 seconds. Uses the clock before moving. Estimates from PGN timestamps can be affected by lag and time adjustments.'
  const mates=(r,i)=>r.before*(1-2*i)>90000&&r.cp*(1-2*i)<=90000&&r.solution!=r.uci
- return '<div class="row"><h2>Advanced stats</h2><button class="turn push" onclick="rerun()">Analyze again</button></div><div class="grid metrics">'+players()+accuracy()+strengths()+skills()+'</div><small>Choose a skill for its biggest drop. Skill scores exclude forced moves. Tap a green number below to inspect the moves and practice them.</small><div class="grid metrics">'+
+ return '<div class="row"><h2>Advanced stats</h2><button class="turn push" onclick="rerun()">Analyze again</button></div><div class="grid metrics">'+players()+accuracy()+strengths()+skills()+'</div>'+ratingContext()+'<small>Choose a skill for its biggest drop. Skill scores exclude forced moves. Tap a green number below to inspect the moves and practice them.</small><div class="grid metrics">'+
  inspect('Decision accuracy','Accuracy outside known opening theory, excluding positions with only one legal move.',decision,average)+
  inspect('Book moves','Positions recognized in the local opening library.',r=>r.label=='Book')+
  inspect('Opening slips','Moves in the opening that missed a chance, lost at least five percentage points or allowed mate. Book moves and forced replies are excluded.',r=>r.phase=='Opening'&&isSlip(r))+
@@ -1227,7 +1250,7 @@ function coach(){return '<div style="margin:auto;text-align:center"><h1>AI</h1><
 const providers=['chesscom','lichess','google']
 const labels={chesscom:'Chess.com',lichess:'Lichess',google:'Google'}
 const sites={chesscom:'https://www.chess.com',lichess:'https://lichess.org',google:'https://accounts.google.com'}
-const fields=['alias','chesscom','other','side','depth','speed','bar','input','model','arrows','context','anchor','slips']
+const fields=['alias','chesscom','other','side','depth','speed','bar','input','model','arrows','context','anchor','pool','slips']
 let googleReady=false
 function namesFor(use){
  return [cfg.alias,cfg.other,...providers.filter(k=>cfg[k+use]!='off').map(k=>cfg[k])].filter(Boolean).map(x=>x.toLowerCase())
@@ -1272,7 +1295,7 @@ async function preferences(n=0){
  stop();board();accounts()
  let availability=await request('/models')
  $('modelInfo').textContent=availability.length?'Local models · '+availability.join(', '):'No local models yet. The built-in model stays active.'
- for(let k of fields)$('opt'+k).value=cfg[k]||({side:'auto',depth:30000,speed:950,bar:'show',input:'both',model:'builtin',arrows:'show',context:'off',anchor:'on',slips:'both'}[k]||'')
+ for(let k of fields)$('opt'+k).value=cfg[k]||({side:'auto',depth:30000,speed:950,bar:'show',input:'both',model:'builtin',arrows:'show',context:'off',anchor:'on',pool:'auto',slips:'both'}[k]||'')
  $('authmsg').textContent=''
  panel(n);$('settings').showModal()
 }
@@ -1987,7 +2010,7 @@ def remember(g):
 
 OPTIONS={'depth':tuple(str(x) for x in BUDGETS),'side':('auto','0','1'),'input':('both','click','drag'),
          'model':('builtin','local'),'arrows':('show','hide'),'bar':('show','hide'),'context':('on','off'),
-         'speed':('450','950','1800'),'anchor':('on','off'),'slips':('both','mine','0','1')}
+         'speed':('450','950','1800'),'anchor':('on','off'),'pool':('auto','off','0','1','both'),'slips':('both','mine','0','1')}
 CONFIG_ALERT='Settings could not be read. Your file is untouched. Restore ~/.knightnote/settings.json or move it to a backup before saving new settings.'
 def settings(strict=False):
     if not CONFIG.exists():return {}
@@ -2169,8 +2192,21 @@ del _LAYER
 # Independent game-level models. One training row per player-game, never
 # include either player's rating among features. Only post-opening decisions
 # contribute to the aggregates except for explicit first-ten summaries.
+# Additional lower-rated population prior. Smoothed differences between
+# regular and beginner-weighted residual medians in 100-point steps.
+# Nov–Dec training bucket only. Selection is separate from model inference.
+LOW_PROFILE={"game":{"Bullet":{"test":4649,"plain":{"lowN":705,"lowMAE":253,"shifts":[0,10,43,88,126,160,196,220,222,196,112,52,16,0],"bias":240},"clock":{"lowN":705,"lowMAE":215,"shifts":[10,24,38,61,95,130,160,176,168,134,68,30,9,0],"bias":188}},"Blitz":{"test":9227,"plain":{"lowN":1280,"lowMAE":260,"shifts":[9,30,50,77,113,149,179,193,180,141,71,29,9,0],"bias":247},"clock":{"lowN":1280,"lowMAE":230,"shifts":[30,31,42,69,106,142,168,177,158,118,57,22,6,0],"bias":211}},"Rapid":{"test":5669,"plain":{"lowN":855,"lowMAE":242,"shifts":[3,17,40,71,108,141,166,176,159,118,53,19,6,0],"bias":219},"clock":{"lowN":855,"lowMAE":218,"shifts":[9,21,43,73,104,133,156,163,143,101,43,14,3,0],"bias":189}},"Classical":{"test":414,"plain":{"lowN":17,"lowMAE":304,"shifts":[0,0,0,0,0,25,80,105,79,44,15,4,1,0],"bias":304},"clock":{"lowN":17,"lowMAE":261,"shifts":[0,0,0,0,14,55,97,100,73,42,15,4,1,0],"bias":261}},"Chess960":{"test":9195,"plain":{"lowN":165,"lowMAE":401,"shifts":[0,0,0,13,55,98,103,80,54,33,14,4,1,0],"bias":401},"clock":{"lowN":165,"lowMAE":362,"shifts":[0,0,0,14,58,102,103,76,50,29,12,4,1,0],"bias":362}}},"move":{"Bullet":{"test":102501,"plain":{"lowN":12114,"lowMAE":329,"shifts":[10,37,68,95,122,154,188,213,222,206,128,65,24,0],"bias":322},"clock":{"lowN":12114,"lowMAE":246,"shifts":[19,28,46,73,104,134,160,177,176,150,82,36,11,0],"bias":217}},"Blitz":{"test":235357,"plain":{"lowN":28451,"lowMAE":293,"shifts":[39,40,53,81,115,149,177,191,181,145,73,30,10,0],"bias":284},"clock":{"lowN":28451,"lowMAE":265,"shifts":[44,40,45,69,104,139,166,180,169,131,63,25,8,0],"bias":252}},"Rapid":{"test":143334,"plain":{"lowN":18969,"lowMAE":274,"shifts":[12,22,41,69,103,137,166,179,164,123,56,20,5,0],"bias":258},"clock":{"lowN":18969,"lowMAE":261,"shifts":[16,22,37,65,98,130,156,168,152,111,50,16,4,0],"bias":241}},"Classical":{"test":10430,"plain":{"lowN":299,"lowMAE":341,"shifts":[0,0,4,21,62,111,130,114,84,52,20,5,1,0],"bias":341},"clock":{"lowN":299,"lowMAE":340,"shifts":[0,0,6,30,75,120,141,126,89,53,20,6,1,0],"bias":339}},"Chess960":{"test":229324,"plain":{"lowN":3208,"lowMAE":414,"shifts":[0,0,35,98,121,118,103,74,48,29,13,4,1,0],"bias":414},"clock":{"lowN":3208,"lowMAE":397,"shifts":[0,0,34,96,122,118,103,74,47,28,12,4,1,0],"bias":395}}}}
+
+def lower_profile(raw,kind,group,clock):
+    info=LOW_PROFILE[kind][group]['clock' if clock else 'plain']
+    shifts=info['shifts']
+    i,t=divmod(max(0,(raw-800)/100),1)
+    i=int(i)
+    delta=shifts[i]*(1-t)+shifts[i+1]*t if i+1<len(shifts) else 0
+    return dict(value=max(400,min(3200,25*round((raw-delta)/25))),n=info['lowN'],mae=info['lowMAE'],bias=info['bias'])
+
 def game_prediction(g,side):
-    speed=g['speed']
+    speed='Rapid' if g['speed']=='Unknown' else g['speed']
     key='Chess960' if g['variant']=='Chess960' else speed
     data=GAME_MODELS.get(key)
     tc=g.get('tc','?')
@@ -2183,7 +2219,7 @@ def game_prediction(g,side):
     mine=rows[side::2]
     n=len(mine)-10
     if n<8:return None
-    timing=all(r.get('seconds') is not None for r in rows)
+    timing=g['speed']!='Unknown' and all(r.get('seconds') is not None for r in rows)
     us,our_time=game_profile(rows,side,duration)
     them,their_time=game_profile(rows,1-side,duration)
     values=[int(key==x) for x in (*SPEEDS,'Chess960')]+us+them+our_time+their_time+[1]
@@ -2194,7 +2230,7 @@ def game_prediction(g,side):
     hidden=layer(w2,b2,layer(w1,b1,shifted))
     raw=1600+400*(sum(map(operator.mul,w3[0],hidden))+b3[0])
     model=data['clock' if timing else 'plain']
-    return dict(value=max(400,min(3200,round(raw/25)*25)),clock=timing,n=n,mae=model['error'],spread=model['q80'],beginnerBias=model['bias'],format=key,validation=data['test'])
+    return dict(lower=lower_profile(raw,'game',key,timing),value=max(400,min(3200,round(raw/25)*25)),clock=timing,n=n,mae=model['error'],spread=model['q80'],beginnerBias=model['bias'],format=key,validation=data['test'])
 
 def game_profile(rows,side,duration):
     mine=rows[side::2]
@@ -2272,12 +2308,12 @@ def builtin_prediction(r,prior,group,duration,clock):
     h=[max(0,a+b+c) for a,b,c in zip(layer(w2,z),layer(wm,f[63:]),b2,strict=True)]
     estimate=1600+400*(layer(w3,h)[0]+b3[0])
     quality=MOVE_MODELS[group]['with_clock' if clock else 'without_clock']
-    r.update(elo=max(400,min(3200,25*round(estimate/25))),risk=round(100*risk,1),clockModel=clock,
+    r.update(lower=lower_profile(estimate,'move',group,clock),elo=max(400,min(3200,25*round(estimate/25))),risk=round(100*risk,1),clockModel=clock,
         source='Built-in · '+group,mae=quality['mae'],error80=quality['q80'],beginnerBias=quality['bias'],decisionModel=True)
 
 HUMAN_RATES=json.loads(zlib.decompress(base64.b64decode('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')))
 
-def move_prediction(r,prior,duration,group,local):
+def move_prediction(r,prior,duration,group,local,unknown=False):
     # Historical risk uses only information available before the decision.
     san=r['san']
     p,q=prob(r['before']),prob(r['cp'])
@@ -2286,7 +2322,7 @@ def move_prediction(r,prior,duration,group,local):
     previous=prior[-1]
     prev=mine[0]['modelLoss']
     sec=r.get('seconds')
-    clock=sec is not None and sum(x.get('seconds') is not None for x in mine)>=len(mine)*.75
+    clock=not unknown and sec is not None and sum(x.get('seconds') is not None for x in mine)>=len(mine)*.75
     if any('before' not in x for x in prior[20:]):return
     adv=(p-50)*(1-2*side)/50
     category=(*SPEEDS,'Chess960').index(group)*5+sum(adv>=t for t in (-.85,-.5,.5,.85))
@@ -2980,6 +3016,9 @@ def annotate(b,r,prior,tc,speed,local):
     forced=b.legal_moves.count()==1
     p=prob(r['before'])
     q=prob(r['cp'])
+    unknown=speed=='Unknown'
+    if unknown:speed='Rapid'
+    r.pop('lower',None)
     control=re.fullmatch(r'(\d+)(?:\+(\d+))?',tc)
     duration=seconds(tc) if speed==speed_name(tc) else SPEEDS.get(speed,0)
     r['modelLoss']=r['loss'] if 'engine' in r else max(0,(p-q)*(1-2*r['side']))
@@ -2991,7 +3030,7 @@ def annotate(b,r,prior,tc,speed,local):
     elif not r.get('table') and m!=best and r['before']*sign>90000 and r['cp']*sign<=90000:
         r.update(label='Miss',warning='Stockfish found a forced mate before this move. Try to find the finishing sequence.')
     if not forced and r['label']!='Book' and r['phase']!='Opening' and len(prior)>=20 and 30<=duration<=86400 and (b.chess960 or speed in SPEEDS) and b.root().turn and (b.root().chess960_pos() is not None if b.chess960 else b.root().fen()==chess.STARTING_FEN):
-        move_prediction(r,prior,duration,'Chess960' if b.chess960 else speed,local)
+        move_prediction(r,prior,duration,'Chess960' if b.chess960 else speed,local,unknown)
     r['cpLoss']=min(1000,max(0,(r['before']-r.get('engine',{}).get('comparison',r['cp']))*(1 if side else -1))) if m!=best else 0
     r['critical']=not forced and r.get('gap',0)>=10
     r['tactic']=not forced and (r['critical'] or b.is_check() or b.gives_check(best) or b.gives_check(m) or
@@ -3027,6 +3066,10 @@ def annotate(b,r,prior,tc,speed,local):
         r.update(theme='Automatic draw',reason='The game ends automatically by '+('fivefold repetition.' if b.is_fivefold_repetition() else 'the seventy-five-move rule.'),lesson='',situation='')
     if r.get('table') and r['terminal']:r['endNote']=table_words(r)
     r['tactic']=not forced and (r['tactic'] or r.get('fork',False))
+def bot_headers(h):
+    return (any(h.get(c+'Title','').upper()=='BOT' or h.get(c+'Type','').lower() in ('program','computer','bot') for c in ('White','Black')) or
+            '/game/computer/' in h.get('Link','').lower() or bool(re.search(r'\bvs\.? (computer|stockfish|bot)\b',h.get('Event',''),re.I)))
+
 def enrich(g):
     if not g:return g
     pgn=chess.pgn.read_game(io.StringIO(g['raw']))
@@ -3053,6 +3096,7 @@ def enrich(g):
     g.setdefault('variant','Chess960' if b.chess960 else 'Standard')
     local=local_candidate() if settings().get('model')=='local' else {}
     for i,r in enumerate(g['rows']): annotate(b,r,g['rows'][:i],g.get('tc','?'),g['speed'],local)
+    g['botGame']=bot_headers(pgn.headers)
     g['performance']=[game_prediction(g,i) for i in range(2)]
     return g
 
@@ -3340,10 +3384,6 @@ def account(provider):
     name=cfg[provider].strip().lower()
     if not re.fullmatch(r'[a-z0-9_-]{1,80}',name): raise ValueError('Check the username in Settings.')
     return provider+':'+name,name,cfg.get(provider+'Sync')!='off'
-
-def bot_headers(h):
-    return (any(h.get(c+'Title','').upper()=='BOT' or h.get(c+'Type','').lower() in ('program','computer','bot') for c in ('White','Black')) or
-            '/game/computer/' in h.get('Link','').lower() or bool(re.search(r'\bvs\.? (computer|stockfish|bot)\b',h.get('Event',''),re.I)))
 
 def game_record(provider,x):
     lichess=provider=='lichess'
@@ -3912,7 +3952,7 @@ class Server(BaseHTTPRequestHandler):
             if self.path=='/settings':
                 with lock:
                     cfg=settings(strict=True)
-                    for key in ('alias','chesscom','other','side','depth','speed','bar','input','model','arrows','context','anchor','slips'):
+                    for key in ('alias','chesscom','other','side','depth','speed','bar','input','model','arrows','context','anchor','pool','slips'):
                         if key in req:
                             val=str(req[key]).strip()[:80]
                             if key in OPTIONS and val not in OPTIONS[key]:raise ValueError('Invalid option for '+key+'.')
