@@ -173,20 +173,94 @@ def capture_value(b,m):
     if b.is_en_passant(m):return 1
     return VALUES[b.piece_type_at(m.to_square)] if b.is_capture(m) else 0
 
-def loose_offer(b,m):
-    # Reject routine exchanges, protected destinations and pseudo-captures
-    # by pinned pieces. Only actual legal replies count.
-    if b.is_castling(m) or m.promotion:return False
+def accepting_moves(b,m):
+    """Captures that win material even after one direct recapture."""
+    if b.is_castling(m) or m.promotion:return []
     v=VALUES[b.piece_type_at(m.from_square)]
-    if not 3<=v<=9:return False
+    if not 3<=v<=9:return []
     paid=capture_value(b,m)
-    if paid>=v:return False
+    if paid>=v:return []
     c=played_position(b,m)
+    if c.is_game_over():return []
+    out=[]
     for x in c.generate_legal_captures(to_mask=chess.BB_SQUARES[m.to_square]):
         d=played_position(c,x)
-        back=any(d.generate_legal_captures(to_mask=chess.BB_SQUARES[m.to_square]))
-        if paid+(VALUES[c.piece_type_at(x.from_square)] if back else 0)<v:return True
-    return False
+        back=not d.is_game_over() and any(d.generate_legal_captures(to_mask=chess.BB_SQUARES[m.to_square]))
+        gain=v-paid+(VALUES[x.promotion]-1 if x.promotion else 0)
+        if back:gain-=VALUES[d.piece_type_at(x.to_square)]
+        if gain>0:out.append(x)
+    return out
+
+def loose_offer(b,m):
+    return bool(accepting_moves(b,m))
+
+def test_offers(engine,positions,final,book,n,cache,job=None):
+    """Check each profitable acceptance separately, keeping the hardest reply."""
+    tasks=[]
+    for i,b in enumerate(positions[:-1]):
+        lines=final[i]['lines']
+        if len(lines)<2 or book[i]:continue
+        cp,pv,mate=lines[0]
+        if prob(cp if b.turn else -cp)<40:continue
+        m=b.parse_uci(pv[0])
+        for x in accepting_moves(b,m):tasks.append((i,m,x))
+    offers={}
+    for j,(i,m,x) in enumerate(tasks):
+        if job:job.check()
+        b=positions[i].copy()
+        sign=1 if b.turn else -1
+        b.push(m);b.push(x)
+        budget=min(2000000,max(96000,n*4,final[i]['budget']))
+        key='capture/'+str(i)+'/'+m.uci()+'/'+x.uci()+'/'+str(budget)
+        if key not in cache:
+            cache[key]=analyse_position(engine,b,budget,1,job.event if job else None)
+        check=cache[key]
+        cp,pv,mate=check['lines'][0]
+        row=offers.setdefault(i,dict(lines=[]))
+        row['lines'].append(dict(cp=cp,mate=mate,line=[m.uci(),x.uci()]+pv[:14],depth=check['depth'],nodes=check['nodes']))
+        row['lines'].sort(key=lambda a:sign*a['cp'])
+        score=row['lines'][0]['cp']*sign
+        before=final[i]['lines'][0][0]*sign
+        row['disputed']=prob(score)+4<prob(before) or (before>90000 and score<=90000)
+        row['holds']=not row['disputed'] and prob(score)>=45
+        if job:job.tick('Testing sacrifices',j+1,len(tasks))
+    return offers
+
+def test_recaptures(engine,positions,moves,final,book,n,cache,job=None):
+    """Check the natural recapture when Stockfish instead moves elsewhere."""
+    tasks=[]
+    for i,m in enumerate(moves):
+        top,pv,mate=final[i]['lines'][0]
+        after,reply,am=final[i+1]['lines'][0]
+        sign=1 if positions[i].turn else -1
+        if not reply or book[i] or m.uci()==pv[0] or prob(sign*top)-prob(sign*after)<5:continue
+        c=positions[i+1].copy()
+        x=c.parse_uci(reply[0])
+        if not c.is_capture(x) or c.is_en_passant(x) or x.promotion:continue
+        c.push(x)
+        if c.is_game_over():continue
+        captures=list(c.generate_legal_captures(to_mask=chess.BB_SQUARES[x.to_square]))
+        if not captures or any(len(reply)>1 and z.uci()==reply[1] for z in captures):continue
+        # A queen promotion and all distinct recapturing pieces are enough
+        # to explain a trade. Underpromotions are still checked in the main PV.
+        for z in captures:
+            if z.promotion in (None,chess.QUEEN):tasks.append((i,x,z))
+    trades={}
+    for j,(i,x,z) in enumerate(tasks):
+        if job:job.check()
+        d=positions[i+1].copy()
+        d.push(x);d.push(z)
+        sign=1 if positions[i].turn else -1
+        budget=min(1500000,max(72000,n*3))
+        key='trade/'+str(i)+'/'+x.uci()+'/'+z.uci()+'/'+str(budget)
+        if key not in cache:
+            cache[key]=analyse_position(engine,d,budget,1,job.event if job else None)
+        record=cache[key]
+        cp,pv,mate=record['lines'][0]
+        if i not in trades or cp*sign>trades[i]['cp']*sign:
+            trades[i]=dict(cp=cp,mate=mate,depth=record['depth'],line=[moves[i].uci(),x.uci(),z.uci()]+pv[:13])
+        if job:job.tick('Checking recaptures',j+1,len(tasks))
+    return trades
 
 def analyse_position(engine,b,budget,width=2,event=None):
     outcome=b.outcome()
@@ -346,10 +420,12 @@ def review(parsed,n,progress,prefix=None,prior=None,job=None,inspect=False):
         previous=final.copy()
         for j,i in enumerate(sorted(boundary)):
             final[i]=run(i,floor,'Verifying move grades',j+1,len(boundary))
+        offers=test_offers(engine,positions,final,book,n,cache,job)
+        trades=test_recaptures(engine,positions,moves,final,book,n,cache,job)
         if job:job.check()
     rows=[]
     data.update(start=start.board_fen(),initial=final[0]['lines'][0][0],nodes=n,initialMate=final[0]['lines'][0][2],
-                analysis=dict(version=2,positions=len(base),verified=len(set(plan)|disputed|boundary),rechecked=len(disputed|boundary),confirmed=len(boundary),nodes=sum(x['nodes'] for x in cache.values())))
+                analysis=dict(version=3,trades=len(trades),captures=sum(len(o['lines']) for o in offers.values()),positions=len(base),verified=len(set(plan)|disputed|boundary),rechecked=len(disputed|boundary),confirmed=len(boundary),nodes=sum(x['nodes'] for x in cache.values())))
     for i,m in enumerate(moves):
         b=positions[i];child=positions[i+1]
         root=final[i];follow=final[i+1]
@@ -372,7 +448,15 @@ def review(parsed,n,progress,prefix=None,prior=None,job=None,inspect=False):
                before=cp,beforeMate=mate,phase=phases[i],engine=engine_info,candidates=root['lines'],response=follow['lines'][0][1])
         r.update(extra(b,m,pv[0],lines),seconds=data['spent'][i])
         r.update(board=child.board_fen(),cp=after,mate=am,reply=child.variation_san(reply[:10]))
-        label,loss,tactic,acc=classify(b,m,lines,estimate,book[i],rows[-1]['loss'] if rows else prior[-1]['loss'] if prior else 0,checked and not engine_info['uncertain'])
+        if i in trades:
+            r['recaptureLine']=trades[i]
+            sign=1 if b.turn else -1
+            if prob(sign*trades[i]['cp'])-prob(sign*after)>4:engine_info['uncertain']=True
+        offer=offers.get(i,{})
+        if offer:
+            r['offer']=offer
+            if offer['disputed']:engine_info['uncertain']=True
+        label,loss,tactic,acc=classify(b,m,lines,estimate,book[i],rows[-1]['loss'] if rows else prior[-1]['loss'] if prior else 0,checked and offer.get('holds',False) and not engine_info['uncertain'])
         r.update(label=label,loss=loss,tactic=tactic,acc=acc)
         rows.append(r)
     if child.is_game_over():data['result']=child.result()
@@ -670,7 +754,7 @@ function positionView(){
  '<p>Step through a line or play any legal move on the board. Your saved game is unchanged.</p>'+
  '<small>Depth '+r.depth+' · '+r.nodes.toLocaleString()+' nodes'+(r.changed?' · the top choice changed on the deeper search':'')+'</small>'+
  '<p class="muted">Use the arrow keys to move between squares. Enter or Space selects a piece and its destination. Esc clears the selection.</p>'+
- '<button onclick="studyPGN(true)">Add moves in PGN</button><button class="primary" onclick="returnGame()">'+(previousGame?.game?'Return to game':'Close study')+'</button></div>'
+ '<button onclick="retry()">Practice this position</button><button onclick="studyPGN(true)">Add moves in PGN</button><button class="primary" onclick="returnGame()">'+(previousGame?.game?'Return to game':'Close study')+'</button></div>'
 }
 for(let key of ['editTurn','editCastle','editEp','editHalf','editFull','editVariant']){
  $(key).oninput=()=>{$('editFen').value=editorFen();$('pick960').hidden=!$('editVariant').value;editorMessage('')}
@@ -721,7 +805,7 @@ function plyName(r,index,san){
 }
 function previewBoard(){
  let {r,step}=preview,plan=activeLine(),frame=plan.steps[step-1]
- return {board:frame?frame[2]:r.fen.split(' ')[0],uci:frame?frame[0]:'',cp:step?plan.cp:r.before,mate:frame?.[1].endsWith('#')?0:step?plan.mate:r.beforeMate,preview:true,
+ return {board:frame?frame[2]:r.fen.split(' ')[0],uci:frame?frame[0]:'',cp:step?(plan.title=='If taken'&&step==1?r.before:plan.title=='Take back'&&step<3?r.cp:plan.cp):r.before,mate:frame?.[1].endsWith('#')?0:step?(plan.title=='If taken'&&step==1?r.beforeMate:plan.title=='Take back'&&step<3?r.mate:plan.mate):r.beforeMate,preview:true,
          text:step?plyName(r,step-1,frame[1]):'Before '+num(r)}
 }
 function summary(){
@@ -746,12 +830,13 @@ function note(r){
  return '<div class="note"><div class="row"><b>'+esc(r.theme||r.phase)+'</b><span class="push"></span>'+guide+'</div><p>'+esc(message)+'</p>'+(r.lesson?'<p class="lesson">'+esc(r.lesson)+'</p>':'')+(r.situation&&!r.forced?'<p class="effect">'+esc(r.situation)+'</p>':'')+'</div>'
 }
 function planButton(p,i,active=false){
- return '<button class="plan '+(active?'picked':'')+'" onclick="look('+i+','+(p.title=='Defense'?p.steps.length:1)+')"><small>'+p.title+'</small><b>'+(p.title=='Defense'?p.steps.at(-1)[1]:p.steps[0][1])+'</b></button>'
+ return '<button class="plan '+(active?'picked':'')+'" onclick="look('+i+','+(p.title=='Defense'?p.steps.length:p.title=='If taken'?2:p.title=='Take back'?3:1)+')"><small>'+p.title+'</small><b>'+(p.title=='Defense'?p.steps.at(-1)[1]:p.steps[p.title=='If taken'?1:p.title=='Take back'?2:0][1])+'</b></button>'
 }
 function searchDetail(r){
  let e=r.engine
  if(!e)return 'Saved review · analyze again for the latest comparison.'
- return 'Depth '+e.depth+' · '+e.nodes.toLocaleString()+' nodes'+(e.checked?' · deeper search':'')+(e.changed?'. The top choice changed during verification.':'')+(e.uncertain?' The two searches disagree on the evaluation. Treat this grade as provisional.':'')+
+ let takes=r.offer?.lines?.length
+ return (takes?'Stockfish checked '+takes+(takes==1?' capture':' captures')+' of the offered piece. The strongest acceptance is shown. ':'')+'Depth '+e.depth+' · '+e.nodes.toLocaleString()+' nodes'+(e.checked?' · deeper search':'')+(e.changed?'. The top choice changed during verification.':'')+(e.uncertain?' The two searches disagree on the evaluation. Treat this grade as provisional.':'')+
  (r.gap<2&&r.second?' The top two moves are close in winning chances.':'')
 }
 function explain(r){
@@ -763,18 +848,21 @@ function explain(r){
  (accessible?'<button class="turn push" id="deepen" '+(searching?'disabled':'')+' onclick="deeper()">'+(searching?'Searching…':focusMove?'Original review':'Go deeper')+'</button>':'')+'</div>'+
  (focusError?'<small role="alert">'+esc(focusError)+'</small>':'')+(focusMove?'<small>Focused search · 2M nodes per position. The saved game is unchanged.</small>':'')
 }
-function look(choice,step){
+function look(choice,step,source){
+ if(searching){version++;searching=false}
  stop();cancelDrag();selected=''
- let r=reviewMove(),plan=r.plans[choice]
+ let r=source||preview?.r||reviewMove(),plan=r.plans[choice]
  preview={r,choice,step:Math.min(Math.max(step,0),plan.steps.length)}
  render();loadStepNotes()
 }
 function walk(step){look(preview.choice,step)}
-function closeLine(){preview=null;render()}
+function closeLine(){preview=null;version++;searching=false;render()}
 function stepNote(){
  let {step,r}=preview,plan=activeLine()
  if(!step)return note(r)
  if(plan.title=='Defense'&&step==plan.steps.length)return '<div class="note"><b>What changed</b><p>'+esc(r.lesson)+'</p></div>'
+ if(plan.title=='Take back'&&step==3)return '<div class="note"><b>What if you take back?</b><p>'+esc(r.reason)+'</p></div>'
+ if(plan.title=='If taken'&&step==2)return '<div class="note"><b>What if they take?</b><p>'+esc(r.offerNote)+'</p></div>'
  let entry=plan.notes?.[step-1]
  if(!entry)return '<div class="note" role="status">'+(plan.failure?'No further commentary is available.':'Checking this position…')+'</div>'
  let side=sideName((r.side+step-1)%2),material=entry.change
@@ -797,14 +885,14 @@ async function loadStepNotes(){
 }
 function lineView(){
  let {r,step,choice}=preview,p=activeLine()
- let next=p.steps[step]
+ let next=p.steps[step],continuing=r.solved&&step==1&&p.steps.length>=3
  return '<div class="row"><h2>Compare lines</h2><button class="push turn" onclick="closeLine()">'+(game.position?'Back to study':'Back to review')+' ×</button></div>'+
  '<div class="muted">'+num(r)+' · '+r.label+'</div><div id="stepCoach">'+stepNote()+'</div>'+
  '<div class="planRow">'+r.plans.map((v,j)=>planButton(v,j,j==choice)).join('')+'</div>'+
  '<div class="steps"><button class="'+(!step?'picked':'')+'" onclick="walk(0)">Before</button>'+p.steps.map((x,j)=>'<button class="'+(j+1==step?'picked':'')+'" onclick="walk('+(j+1)+')">'+plyName(r,j,x[1])+'</button>').join('')+'</div>'+
  '<div class="row"><button onclick="walk('+(step-1)+')" '+(!step?'disabled':'')+'>‹ Previous</button><small class="push">'+step+' / '+p.steps.length+'</small><button class="push" onclick="walk('+(step+1)+')" '+(!next?'disabled':'')+'>Next ›</button></div>'+
- '<p class="muted">'+(next?'Next in this line · '+plyName(r,step,next[1]):'End of the saved line')+'</p>'+
- '<p class="muted">'+(p.title=='Defense'?'This shows one legal defense against the same reply. The moves are illustrative.':'The bar shows '+(step?'the evaluation of the first move in this line.':'the position before the decision.'))+' Use ← and → to step through. Esc returns to the game.</p>'+
+ '<div class="row"><span class="muted">'+(next?'Next in this line · '+plyName(r,step,next[1]):'End of the saved line')+'</span>'+(continuing?'<button id="continueLine" class="primary push" onclick="practiceLine(2,\'next\')">Continue after '+p.steps[1][1]+' →</button>':next?'<button id="continueLine" class="turn push" onclick="practiceLine('+step+')">Practice here</button>':'')+'</div>'+
+ '<p class="muted">'+(p.title=='Defense'?'This shows one legal defense against the same reply. The moves are illustrative.':p.title=='If taken'&&step>=2?'The bar shows the position just after the capture.':p.title=='Take back'&&step>=3?'The bar shows the evaluation after taking back.':'The bar shows '+(step?'the evaluation of the first move in this line.':'the position before the decision.'))+' Use ← and → to step through. Esc returns to the game.</p>'+
  '<div class="row actions"><button onclick="closeLine()">'+(game.position?'Back to study':'Return to game')+'</button><button class="primary" onclick="tryHere()">Play from here</button></div>'
 }
 async function deeper(){
@@ -819,8 +907,10 @@ async function deeper(){
  finally{if(ticket==version){searching=false;render()}}
 }
 async function tryHere(){
- let n=preview.step,index=game.position?0:at-1,steps=activeLine().steps.slice(0,n)
+ const root=lineSource()
+ let index=root.base,steps=root.steps.concat(activeLine().steps.slice(0,preview.step)),n=steps.length
  if(!n){go(index,1);return}
+ if(n>100){alert('Review part of this line first. You can explore up to 100 moves at once.');return}
  go(index,1)
  let ticket=++version
  busy=true;render()
@@ -975,7 +1065,7 @@ async function showProgress(){
   let suggestion=''
   if(topic){
    let [skill,matches]=topic
-   suggestion='<section class="note"><h3>'+esc(skill)+'</h3><p>'+(matches.size>1?'This idea was available after a slip in '+matches.size+' different games.':'Here’s one position to revisit. One example is too little to call a pattern.')+'</p>'+[...matches].map(([i,m])=>'<button class="turn" onclick="openSource(\''+list[i].key+'\','+m.ply+')">Try '+esc(m.move)+' vs '+esc(list[i].opponent)+' ↗</button>').join('')+'</section>'
+   suggestion='<section class="note"><h3>'+esc(skill)+'</h3><p>'+(matches.size>1?'This idea could have helped in '+matches.size+' different games.':'Here’s one position to revisit. One example is too little to call a pattern.')+'</p>'+[...matches].map(([i,m])=>'<button class="turn" onclick="openSource(\''+list[i].key+'\','+m.ply+')">Try '+esc(m.move)+' vs '+esc(list[i].opponent)+' ↗</button>').join('')+'</section>'
   }
   $('report').innerHTML='<div class="row"><h3>'+list.length+' review'+(list.length==1?'':'s')+'</h3><b class="green push">'+reportAverage(list)+'% accuracy</b></div>'+stats+suggestion+intro+
   '<details><summary>Included reviews ('+list.length+')</summary>'+list.map(g=>'<button class="turn" onclick="openSource(\''+g.key+'\')">vs '+esc(g.opponent)+' · '+esc(g.speed)+' · '+reportAverage([g])+'%</button>').join('')+'</details>'
@@ -992,7 +1082,7 @@ async function openSource(key,ply){
  if(ply!=null)retry(rows()[ply])
 }
 function schedulePractice(t,solved){
- let ply=rows().indexOf(t)
+ let ply=t.queueIndex??rows().indexOf(t)
  if(ply<0)return
  request('/practice',{raw:game.raw,ply,solved}).catch(()=>{})
 }
@@ -1149,16 +1239,17 @@ function board(){
  if(game?.position&&!r)arrows({...game.suggestion,uci:'',label:'Best'})
  else arrows(r)
  ;['topPlayer','bottomPlayer'].forEach((id,j)=>{
- let side=flip?j:1-j,p=game?.players[side],result=game?.result,win=result==(side?'0-1':'1-0')
+ let side=flip?j:1-j,p=game?.players[side],result=training?'*':game?.result,win=result==(side?'0-1':'1-0')
  $(id).innerHTML='<span class="avatar">'+pieces[side?'k':'K']+'</span>'+esc(p?.name||sideName(side))+' <small>'+esc(p?.elo||'')+'</small>'+(result&&result!='*'?'<span class="push result '+(win?'won':'')+'">'+(win?'1':result=='1/2-1/2'?'½':'0')+'</span>':'')
  })
  let paths=['M6 5v14M18 5l-7 7 7 7','M15 5l-7 7 7 7',timer?'M8 5v14M16 5v14':'M7 4l12 8-12 8z','M9 5l7 7-7 7','M18 5v14M6 5l7 7-7 7','M4 8h16l-4-4M20 16H4l4 4']
- $('controls').innerHTML='<span id="pos">'+(r?.text||(r?num(r):game?.position?'Setup':'Start'))+'</span>'+paths.map((d,i)=>'<button title="'+['Start','Previous','Play / pause','Next','End','Flip board'][i]+'" onclick="control('+i+')" '+((preview?i==2||i<2&&!preview.step||i>2&&i<5&&preview.step==activeLine().steps.length:i<2&&!at&&!branch.length||i>2&&i<5&&at==rows().length||game?.position&&i==2)?'disabled':'')+'>'+path(d)+'</button>').join('')
+ $('controls').innerHTML='<span id="pos">'+(r?.text||(r?num(r):game?.position?'Setup':'Start'))+'</span>'+paths.map((d,i)=>'<button title="'+['Start','Previous','Play / pause','Next','End','Flip board'][i]+'" onclick="control('+i+')" '+((training?i!=5:preview?i==2||i<2&&!preview.step||i>2&&i<5&&preview.step==activeLine().steps.length:i<2&&!at&&!branch.length||i>2&&i<5&&at==rows().length||game?.position&&i==2)?'disabled':'')+'>'+path(d)+'</button>').join('')
 }
 function stop(){clearInterval(timer);timer=null}
 function control(i){
  if(!game)return
  if(i==5){flip=!flip;selected='';board();return}
+ if(training)return
  if(preview){if(i!=2)walk([0,preview.step-1,0,preview.step+1,activeLine().steps.length][i]);return}
  if(branch.length&&i==1){undoLine();return}
  if(game.position&&i!==0)return
@@ -1167,6 +1258,7 @@ function control(i){
 }
 function go(n,t=tab){stop();resetPlay();at=Math.max(0,Math.min(n,rows().length));tab=t;render()}
 document.onkeydown=e=>{if(document.querySelector('dialog[open]')||['INPUT','TEXTAREA','SELECT'].includes(e.target.tagName))return
+ if(e.key=='Escape'&&training){leavePractice();return}
  if(e.key=='Escape'&&preview){closeLine();return}
  let slider=e.target.matches('.graph')
  if(['ArrowLeft','ArrowRight','Home','End'].includes(e.key)||slider&&['ArrowUp','ArrowDown'].includes(e.key)){
@@ -1188,10 +1280,10 @@ function moves(){
  rows().forEach((x,i)=>{if(!i||!x.side)list+='<div><small>'+x.num+'.</small>'+(!i&&x.side?'<span></span>':'')
  list+='<button aria-label="'+num(x)+' '+x.label+'" aria-current="'+(i+1==at?'step':'false')+'" class="'+(i+1==at?'selected':'')+'" onclick="go('+(i+1)+')">'+x.san+badge(x.label)+'</button>'
  if(x.side||i==rows().length-1)list+='</div>'})
- return (game.variant=='Chess960'?'<small>Chess960 · Castle by moving the king onto its rook.</small>':'')+graph()+(r?'<h2 class="row">'+badge(r.label)+num(r)+' · '+r.label+'<small class="push">'+score(r.before)+' → '+score(r.cp)+'</small></h2>'+explain(r):'<h2>Starting position</h2>')+'<div class="moves">'+list+'</div><div class="row actions"><button onclick="retry()">Practice</button><button class="primary" onclick="nextError()">Next slip →</button></div>'
+ return (game.variant=='Chess960'?'<small>Chess960 · Castle by moving the king onto its rook.</small>':'')+graph()+(r?'<h2 class="row">'+badge(r.label)+num(r)+' · '+r.label+'<small class="push">'+score(r.before)+' → '+score(r.cp)+'</small></h2>'+explain(r):'<h2>Starting position</h2>')+'<div class="moves">'+list+'</div><div class="row actions"><button onclick="retry()">Practice</button>'+(r&&!r.terminal&&isSlip(r)?'<button id="findReply" title="Switch sides and find the strongest response" onclick="practiceLine(0,\'reply\')">Find reply</button>':'')+'<button class="primary" onclick="nextError()">Next slip →</button></div>'
 }
 let branch=[],training=null,selected='',drag=null,busy=false,version=0
-const displayed=()=>preview?previewBoard():branch.at(-1)||focusMove||current()
+const displayed=()=>training?{board:training.fen.split(' ')[0],uci:'',text:sideName(training.side)+' to play',next:training.choices}:preview?previewBoard():branch.at(-1)||focusMove||current()
 const legal=()=>displayed()?.next||game?.suggestion?.choices||rows()[0]?.choices||[]
 function selectSquare(key){
  selected=key
@@ -1231,7 +1323,7 @@ $('board').onpointerup=e=>{
  if(ghost&&end&&legal().some(m=>m.startsWith(key+end)))playMove(key+end)
  else if(ghost||cfg.input=='drag'||old==key)selectSquare('')
 }
-function resetPlay(){cancelDrag();preview=null;focusMove=null;focusError='';searching=false;version++;branch=[];training=null;selected='';busy=false}
+function resetPlay(){cancelDrag();checking=false;preview=null;focusMove=null;focusError='';searching=false;version++;branch=[];training=null;selected='';busy=false}
 async function playMove(move){
  selectSquare('')
  if(legal().some(m=>m.startsWith(move)&&m.length==5)&&move.length==4){
@@ -1257,21 +1349,46 @@ function variationView(){
 }
 function undoLine(){if(!busy){branch.pop();while(branch.at(-1)?.seed)branch.pop();render()}}
 let checking=false
+function lineSource(){
+ const r=preview?.r
+ if(r?.origin)return r.origin
+ return {base:game.position?0:at-1,steps:[]}
+}
+async function practiceLine(count,kind='line'){
+ if(searching||busy||training)return
+ const source=kind=='reply'?{base:at,steps:[]}:lineSource()
+ const steps=source.steps.concat(kind=='reply'?[]:activeLine().steps.slice(0,count))
+ if(steps.length>=99){alert('Review this line first to start another exercise.');return}
+ const origin={base:source.base,steps}
+ let title=kind=='reply'?'Find the reply':kind=='next'?'Play the follow-up':'Practice this position'
+ const previous=kind=='reply'?num(current()):steps.at(-1)?.[1]
+ let ticket=++version
+ stop();searching=true
+ const button=$(kind=='reply'?'findReply':'continueLine')
+ const initial=button?.textContent
+ if(button){button.textContent='Checking…';button.disabled=true}
+ try{
+  let target=await request('/exercise',{raw:game.raw,at:origin.base,line:steps.map(x=>x[0])})
+  if(ticket!=version)return
+  target.origin=origin
+  startExercise(target,title,previous)
+ }catch(e){if(ticket==version)alert(e.message)}
+ finally{if(ticket==version){searching=false;if(button){button.disabled=false;button.textContent=initial}}}
+}
 function attemptResult(t,r){
  const same=!r||r.uci==t.solution
  let msg=same?'Correct! '+t.best+' was the top choice.':'Also good! '+r.san+' holds up in the engine check.'
+ if(!same&&r.san.endsWith('#'))msg='Correct! '+r.san+' is also checkmate.'
  schedulePractice(t,!t.assisted)
- go(at+1,1)
+ let result={...t,plans:t.plans.slice(),solved:true}
+ let pick=0
  if(!same){
   let plan=r.plans.find(p=>p.title=='Played')||r.plans[0]
-  let existing=t.plans.findIndex(p=>p.steps[0][0]==r.uci)
-  if(existing<0){
-    t.plans=t.plans.filter(p=>p.title!='Your move')
-    t.plans.push({...plan,title:'Your move'})
-    existing=t.plans.length-1
-  }
-  look(existing,1)
- }else look(0,1)
+  pick=result.plans.findIndex(p=>p.steps[0][0]==r.uci)
+  if(pick<0){result.plans.push({...plan,title:'Your move'});pick=result.plans.length-1}
+ }
+ resetPlay();flip=t.returnFlip;at=t.returnAt;tab=1
+ look(pick,1,result)
  $('content').insertAdjacentHTML('afterbegin','<p class="green" role="status"><b>'+esc(msg)+'</b></p>')
 }
 async function attempt(guess){
@@ -1284,8 +1401,9 @@ async function attempt(guess){
  $('tryCheck').disabled=true
  $('hint').textContent='Checking your idea with Stockfish…'
  let ticket=version
+ let {base,steps}=t.origin
  try{
-  let r=await request('/variation',{raw:game.raw,at,line:[guess.trim()],notation:true,loss:rows().slice(0,at).map(x=>x.modelLoss??x.loss)})
+  let r=await request('/variation',{raw:game.raw,at:base,line:steps.map(x=>x[0]).concat(guess.trim()),notation:true,loss:rows().slice(0,base).map(x=>x.modelLoss??x.loss).concat(steps.map(()=>0))})
   if(ticket!=version||t!==training)return
   if(r.uci==t.solution){attemptResult(t);return}
   let sign=1-2*t.side
@@ -1299,14 +1417,24 @@ async function attempt(guess){
  finally{if(ticket==version&&training===t){checking=false;$('tryCheck').disabled=false}}
 }
 function retry(explicit){
+ if(game?.position){startExercise({...game.suggestion,origin:{base:0,steps:[]}},'Practice this position');return}
  let mine=rows().filter(r=>r.side==perspective()&&!r.forced&&r.label!='Book')
- let slips=mine.filter(r=>r.loss>=5||r.label=='Miss'||r.label=='Mistake')
+ let slips=mine.filter(isSlip)
  let pool=slips.length?slips:mine.length?mine:rows()
  let target=explicit||(current()&&!current().forced?current():worst(pool))
  let index=rows().indexOf(target)
- go(index,1);$('actionsBar').replaceChildren();training=target;training.assisted=false;checking=false;flip=!!target.side;board()
+ if(index<0)return
+ startExercise({...(!explicit&&target===current()&&focusMove?focusMove:target),origin:{base:index,steps:[]},queueIndex:index},'Practice')
+}
+function startExercise(target,title,previous){
+ let from=target.queueIndex
+ target.returnFlip=flip;target.returnAt=from==null?at:from+1
+ resetPlay();stop();tab=1
+ $('actionsBar').replaceChildren()
+ training=target;training.assisted=false;checking=false;flip=!!target.side;board()
  let goal=target.best.endsWith('#')?'Find checkmate in one':target.before*(1-2*target.side)>90000?'Find the forced mate':target.cp*(1-2*target.side)<-90000&&target.before*(1-2*target.side)>=-90000?'Prevent checkmate':'Find a strong move'
- $('content').innerHTML='<h2>'+goal+'</h2><p>'+sideName(target.side)+' to play · Move '+target.num+' · '+target.phase+'</p><p>Play on the board or enter a move. Stockfish will check other good ideas too.</p><form id="try" class="row"><input autocomplete="off" id="guess" aria-label="Your move" placeholder="Nf3 or g1f3"><button class="primary" id="tryCheck">Check</button></form><button id="giveHint">Get a hint</button><p id="hint" role="status"></p><button id="reveal">Show review</button><small>Practice returns in History. A hint or a miss schedules another try in 10 minutes. Unaided solves increase the interval.</small>'
+ $('content').innerHTML='<div class="muted">'+esc(title)+(previous?' · After '+esc(previous):'')+'</div><h2>'+goal+'</h2><p>'+sideName(target.side)+' to play · Move '+target.num+' · '+target.phase+'</p><p>Play on the board or enter a move. Stockfish will check other good ideas too.</p><form id="try" class="row"><input autocomplete="off" id="guess" aria-label="Your move" placeholder="Nf3 or g1f3"><button class="primary" id="tryCheck">Check</button></form><button id="giveHint">Get a hint</button><p id="hint" role="status"></p><button id="reveal">'+(from==null?'Show solution':'Show review')+'</button><button class="turn" onclick="leavePractice()">Exit practice</button><small>'+(from==null?'This exercise uses the position on the board. Your saved review and queue stay unchanged.':'Practice returns in History. A hint or a miss schedules another try in 10 minutes. Unaided solves increase the interval.')+'</small>'
+ $('content').scrollTop=0
  let count=0
  $('giveHint').onclick=()=>{
   target.assisted=true
@@ -1314,14 +1442,23 @@ function retry(explicit){
   $('giveHint').textContent=count?'Hints shown':'Another hint'
   $('giveHint').disabled=!!count;count++
  }
- $('reveal').onclick=()=>{schedulePractice(target,false);go(index+1,1)}
+ $('reveal').onclick=()=>{
+  schedulePractice(target,false);flip=target.returnFlip
+  if(from!=null){go(target.returnAt,1);return}
+  resetPlay();look(0,1,target)
+ }
  $('try').onsubmit=e=>{e.preventDefault();attempt($('guess').value)}
+}
+function leavePractice(){
+ if(!training)return
+ flip=training.returnFlip;go(training.returnAt,1)
 }
 function exportPGN(){if(game.position)return studyPGN(false);downloadPGN(game.raw)}
 function downloadPGN(raw){
  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([raw],{type:'application/x-chess-pgn'}));a.download='knightnote.pgn';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)
 }
-function nextError(){let a=rows().findIndex((r,i)=>i>=at&&r.loss>=5);if(a<0)a=rows().findIndex(r=>r.loss>=5);if(a<0)a=rows().indexOf(worst(rows()));go(a+1,1)}
+function isSlip(r){return !r.forced&&r.label!='Book'&&(r.loss>=5||['Mistake','Blunder','Miss'].includes(r.label))}
+function nextError(){let a=rows().findIndex((r,i)=>i>=at&&isSlip(r));if(a<0)a=rows().findIndex(isSlip);if(a<0)a=rows().indexOf(worst(rows()));go(a+1,1)}
 function worst(a){return a.reduce((x,y)=>x.loss>y.loss?x:y)}
 function render(){
  selected='';board();$('actionsBar').replaceChildren()
@@ -1797,14 +1934,7 @@ def idea_for(b,pv,phase):
             return ('Capture with check' if c.is_check() else 'No recapture','The '+victim+' can be taken'+(' with check' if c.is_check() else '')+'. There is no immediate recapture.',
                     'Look for an attacked target. Check whether its defenders can actually move.','After each capture, count the legal recaptures. Watch for pinned defenders.')
         if len(pv)>1 and pv[1] in takes:
-            d=played_position(c,pv[1])
-            delta=material(d,b.turn)-material(b,b.turn)
-            detail='Taking the '+victim+' starts a trade. After '+c.san(pv[1])+', '
-            if len(pv)>2 and pv[2].to_square==t and d.is_capture(pv[2]):
-                detail+=d.san(pv[2])+' completes the next capture on '+sq(t)+'.'
-            elif delta>0:detail+='the trade on '+sq(t)+' gains '+str(delta)+' point'+('s' if delta!=1 else '')+' of material so far.'
-            elif delta<0:detail+='the material balance is worse for '+('White' if b.turn else 'Black')+'. Look for compensation in the continuation.'
-            else:detail+='the exchange on '+sq(t)+' is even in material.'
+            detail=exchange_detail(b,pv) or 'Taking the '+victim+' starts a trade. The reply is '+c.san(pv[1])+'.'
             return ('Exchange',detail,'Work through the forcing trades. Who gets the last capture?','Count the value of the pieces that leave the board, then compare what remains.')
         return ('Capture','Taking the '+victim+(' also gives check.' if c.is_check() else ' invites '+c.san(takes[0])+'.')+(' The continuation instead starts with '+c.san(pv[1])+'.' if not c.is_check() and len(pv)>1 else ''),
                 'Which captures change the material balance?','Before assuming a recapture, check the opponent’s forcing replies.')
@@ -1870,7 +2000,8 @@ def same_reply(b,m,best,reply):
             return (ours+' makes room for a defense. After '+d.san(x)+', '+actor+' can '+action+' with '+better.san(z)+'.',[best,x,z])
         return (ours+' takes the king out of the line of fire. Now '+d.san(x)+' is not even check.',[best,x])
     for castle in better.generate_castling_moves():
-        if castle in actual.legal_moves:continue
+        if castle in actual.legal_moves or castle in b.legal_moves or not b.has_castling_rights(b.turn):continue
+        if c.is_capture(x) or c.is_check():continue
         text='After '+ours+' and '+d.san(x)+', '+actor+' can castle with '+better.san(castle)+'.'
         if not b.chess960 and b.piece_at(best.from_square)==actual.piece_at(best.from_square):
             path=chess.between(b.king(b.turn),chess.square(7 if better.is_kingside_castling(castle) else 0,0 if b.turn else 7))
@@ -1895,6 +2026,9 @@ def capture_story(b,m,c,reply):
     if defendable(after,t) or after.is_checkmate():return ''
     victim=piece(c,t)
     actor='Black' if b.turn else 'White'
+    if m.to_square==t and b.is_capture(m) and not m.promotion and not b.is_en_passant(m):
+        trade=exchange_detail(b,[m,x])
+        if trade:return trade
     if m.to_square==t:
         intro='The '+chess.piece_name(c.piece_type_at(t))+' lands on '+sq(t)+', where '+actor+' can take it with '+c.san(x)+'.'
     elif t in b.attacks(m.from_square) and c.piece_at(t)==b.piece_at(t) and not c.is_attacked_by(b.turn,t) and not b.is_pinned(b.turn,m.from_square):
@@ -1945,6 +2079,123 @@ def describe_line(req):
         comments.append(dict(theme=theme,idea=idea,san=san,change=material(b,side)-before))
     return dict(notes=comments)
 
+def offer_story(b,row,seq):
+    side='White' if b.turn else 'Black'
+    foe='Black' if b.turn else 'White'
+    sign=1 if b.turn else -1
+    m,x=seq[:2]
+    c=played_position(b,m)
+    d=played_position(c,x)
+    before=material(b,b.turn)
+    intro=b.san(m)+' offers the '+piece(c,m.to_square)+'. '
+    if d.is_game_over():
+        return intro+c.san(x)+(' draws immediately.' if d.outcome().winner is None else ' ends the game.')
+    if len(seq)<3:return intro+foe+' can take it with '+c.san(x)+'.'
+    z=seq[2]
+    start='If '+foe+' takes with '+c.san(x)+', '
+    end=played_position(d,z)
+    if end.is_checkmate():return intro+start+d.san(z)+' is mate. '+mate_story(end)
+    cp=row['cp']*sign
+    if cp>90000:
+        return intro+start+side+' has mate in '+str(abs(row['mate']))+' starting with '+d.san(z)+'.'
+    if cp< -90000:return intro+start+foe+' has a forced mate in the deeper search.'
+    cursor=d.copy(stack=False)
+    payback=''
+    for i,y in enumerate(seq[2:9]):
+        san=cursor.san(y)
+        cursor.push(y)
+        if i%2 or material(cursor,b.turn)<before:continue
+        if any(cursor.generate_legal_captures(to_mask=chess.BB_SQUARES[y.to_square])):continue
+        payback=' In this line '+side+' recovers the material '+('right away.' if i==0 else 'by '+san+'.')
+        break
+    out='a clear advantage' if cp>150 else 'the better position' if cp>65 else 'a roughly even position' if cp>=-65 else 'a worse position'
+    return intro+start+side+' can answer with '+d.san(z)+'.'+(payback or ' Stockfish sees '+out+' for '+side+' after the capture.')
+
+def exchange_detail(b,pv):
+    """Count a continuous run of captures on one square, in the given line."""
+    cursor=b.copy(stack=False)
+    target=pv[0].to_square
+    taken=[[],[]]
+    words=[]
+    for m in pv[:7]:
+        if m.to_square!=target or not cursor.is_capture(m) or cursor.is_en_passant(m) or m.promotion:break
+        taken[int(cursor.turn!=b.turn)].append(cursor.piece_type_at(target))
+        words.append(cursor.san(m))
+        cursor.push(m)
+        if cursor.is_game_over():break
+    if len(words)<2:return ''
+    name='White' if b.turn else 'Black'
+    enemy='Black' if b.turn else 'White'
+    first,second=taken
+    balance=sum(VALUES[p] for p in first)-sum(VALUES[p] for p in second)
+    if len(words)==2:
+        a,z=chess.piece_name(first[0]),chess.piece_name(second[0])
+        if first[0]==second[0]:
+            result='the two '+('queens' if a=='queen' else a+'s')+' come off'
+        else:
+            result=name+' trades a '+z+' for a '+a
+    elif not balance:result='the exchange is even in material'
+    else:
+        winner=name if balance>0 else enemy
+        margin={1:'a pawn',2:'two material points',3:'three material points',5:'a rook’s worth of material',9:'a queen’s worth of material'}.get(abs(balance),str(abs(balance))+' material points')
+        result=winner+' gains '+margin+' in this exchange'
+    if not cursor.is_game_over() and defendable(cursor,target):
+        result+=' so far'
+    return 'After '+' '.join(words)+', '+result+'.'
+
+def recapture_story(b,trade):
+    """Explain the checked answer to a plausible recapture, in board terms."""
+    seq=line_moves(b,trade['line'])
+    if len(seq)<3:return '',[]
+    m,x,z=seq[:3]
+    c=played_position(b,m);d=played_position(c,x);e=played_position(d,z)
+    name='White' if b.turn else 'Black'
+    enemy='Black' if b.turn else 'White'
+    intro=enemy+' can take the '+piece(c,x.to_square)+' with '+c.san(x)+'. '
+    if e.is_game_over():
+        return intro+d.san(z)+(' gives mate.' if e.is_checkmate() else ' ends the game in a draw.'),seq
+    if len(seq)<4:return '',[]
+    y=seq[3]
+    f=played_position(e,y)
+    line='If '+name+' takes back with '+d.san(z)+', '
+    if f.is_checkmate():return intro+line+e.san(y)+' is checkmate.',seq
+    if e.is_capture(y) and not e.is_en_passant(y):
+        if y.to_square!=x.to_square:
+            detail=enemy+' can take the '+piece(e,y.to_square)+' with '+e.san(y)+'.'
+            if not defendable(f,y.to_square) and e.piece_type_at(y.to_square)!=chess.PAWN:detail+=' There is no recapture on '+sq(y.to_square)+'.'
+        elif not defendable(f,y.to_square):
+            detail=e.san(y)+' takes the '+chess.piece_name(e.piece_type_at(y.to_square))+' with no further recapture.'
+        else:
+            detail=enemy+' has '+e.san(y)+'. '+exchange_detail(c,seq[1:])
+        return intro+line+detail,seq
+    if trade['cp']*(1 if b.turn else -1)<-90000:
+        return intro+line+enemy+' has a forced mate starting with '+e.san(y)+'.',seq
+    idea=idea_for(e,seq[3:],'Middlegame')
+    if idea[0] in ('Pin','Fork','Discovered check','Skewer','Promotion','Forcing check'):
+        return intro+line+enemy+' has '+e.san(y)+'. '+idea[1],seq
+    return intro+exchange_detail(c,seq[1:]),seq
+
+def missed_capture(b,best,pv):
+    if not b.is_capture(best) or b.is_en_passant(best) or best.promotion:return ''
+    t=best.to_square
+    c=played_position(b,best)
+    if c.is_game_over():return ''
+    same=bool(b.move_stack and b.peek().to_square==t)
+    previous=b.copy()
+    if same:
+        last=previous.pop()
+        same=previous.is_capture(last)
+    if not same and VALUES[b.piece_type_at(t)]<3:return ''
+    if defendable(c,t):
+        if len(pv)<2 or pv[1].to_square!=t:return ''
+        cursor=b.copy(stack=False)
+        for m in pv[:7]:
+            if m.to_square!=t or not cursor.is_capture(m):break
+            cursor.push(m)
+        if material(cursor,b.turn)<=material(b,b.turn) or defendable(cursor,t):return ''
+        return b.san(best)+' takes the '+piece(b,t)+'. '+exchange_detail(b,pv)
+    return b.san(best)+(' takes back the ' if same else ' picks up the ')+piece(b,t)+'. There is no immediate recapture.'
+
 def coach_position(b,m,best,r):
     c=played_position(b,m)
     choices=r.get('candidates',[])
@@ -1960,6 +2211,14 @@ def coach_position(b,m,best,r):
     for cp,tokens,mate in choices[1:]:
         seq=line_moves(b,tokens)
         if seq and seq[0] not in (m,best):add('Alternative',b,seq,cp,mate)
+    offered=''
+    offer=r.get('offer',{})
+    if offer:
+        take=offer['lines'][0]
+        seq=line_moves(b,take['line'])
+        if len(seq)>=2 and seq[0]==best:
+            add('If taken',b,seq,take['cp'],take['mate'])
+            offered=offer_story(b,take,seq)
     r.update(plans=plans,red=[],ghost=b.piece_at(best.from_square).symbol() if not c.piece_at(best.from_square) else '')
     name='White' if b.turn else 'Black'
     other='Black' if b.turn else 'White'
@@ -1972,8 +2231,8 @@ def coach_position(b,m,best,r):
     if m==best:
         why=idea
         if r['forced']:detail='This is the only legal move.'
-        elif r['label']=='Great' and r.get('second'):detail='The next choice, '+r['second']+', gives up about '+str(round(r['gap']))+' points of winning chances.'
-        elif r['label']=='Brilliant':detail='The '+piece(c,m.to_square)+' can be taken. Stockfish still prefers the offer after a deeper search.'
+        elif r['label']=='Great' and r.get('second'):detail='The next choice, '+r['second']+', gives up about '+str(round(r['gap']))+' percentage points of winning chances.'
+        elif r['label']=='Brilliant':detail='The '+piece(c,m.to_square)+' is offered. Analyze again to test the capture.'
         elif r['label']=='Book':detail='This is part of a known opening line.'
     elif c.is_stalemate():
         primary='Stalemate'
@@ -2042,6 +2301,35 @@ def coach_position(b,m,best,r):
                 elif primary=='Attack':detail='' if idea==why else r['best']+' is worth comparing. '+idea
                 else:detail='Compare the route after '+r['best']+'.' if r['loss']>=2 else ''
             elif idea!=why:detail=('Another option is ' if r['loss']<2 and not serious else 'Try ')+r['best']+'. '+idea
+    if m!=best and not c.is_game_over() and r['label']!='Book' and (r['loss']>=5 or r['label']=='Miss') and max(abs(r['before']),abs(r['cp']))<=90000:
+        missed=missed_capture(b,best,pv)
+        if missed:
+            detail=missed
+            if not r['red'] or primary=='Reinforcement':primary='Missed capture'
+            plans[:]=[p for p in plans if p['title']!='Defense']
+        if r.get('recaptureLine'):
+            story,taken=recapture_story(b,r['recaptureLine'])
+            if story:
+                why=story
+                primary='Recapture'
+                r['red']=[taken[1].uci()]
+                add('Take back',b,taken,r['recaptureLine']['cp'],r['recaptureLine']['mate'])
+    if offered:
+        r['offerNote']=offered
+        if m==best:
+            primary='Sacrifice' if offer['holds'] else 'Material offer'
+            why=offered
+            if r['label']=='Brilliant':detail=''
+            if offer['disputed']:detail='The capture looks stronger in a separate search. Treat the evaluation with caution.'
+        elif offer['holds'] and not r.get('forced') and not c.is_game_over():
+            if primary=='Missed mate':why='There was a forced mate. '+offered
+            else:detail=offered
+            if primary=='Missed mate':detail=''
+        theme='Sacrifice' if offer['holds'] else 'Material offer'
+        if offer['holds']:
+            hint='Check the forcing moves, even the ones that seem to lose material.'
+            clue='What could you do immediately after your opponent takes the offered piece?'
+    if primary=='No recapture' and b.is_capture(m) and reply and reply[0].to_square==m.to_square:primary='Exchange'
     if r['forced']:hint='There is only one legal way to answer the check.' if b.is_check() else 'There is only one legal move. Check each piece in turn.'
     elif b.is_check():hint='Start with the check from '+', '.join(piece(b,t) for t in b.checkers())+'. Can you capture, block or move the king?'
     if r['label']=='Book':detail=''
@@ -2049,7 +2337,7 @@ def coach_position(b,m,best,r):
         detail='This also opens a diagonal toward the king on '+sq(b.king(b.turn))+'. Watch for checks along it.'
     r['situation']=review_situation(r)
     r.update(theme=primary,bestTheme=theme,reason=why,lesson=detail,hint=hint,clue=clue)
-    if primary in tactical or theme in tactical:r['tactic']=not r['forced']
+    if offered or primary in ('Missed capture','Recapture') or primary in tactical or theme in tactical:r['tactic']=not r['forced']
 
 def annotate(b,r,prior,tc,speed,local):
     m=b.parse_uci(r['uci'])
@@ -2258,10 +2546,18 @@ def position_pgn(b,tokens=()):
     pgn.headers['Result']=b.result()
     return str(pgn)
 
-def study_position(req):
-    b=setup_board(req)
+def study_position(req,exercise=False):
+    if exercise:
+        b,moves,_=parse(req['raw'],allow_start=True)
+        i,steps=req['at'],req['line']
+        if not 0<=i<=len(moves) or not isinstance(steps,list) or len(steps)>99:raise ValueError('Invalid practice position.')
+        for m in moves[:i]+steps:
+            if isinstance(m,str):m=b.parse_uci(m)
+            if not m or b.is_game_over():raise ValueError('The line ends before this position.')
+            b.push(m)
+    else:b=setup_board(req)
     fen=b.fen(en_passant='fen',shredder=b.chess960)
-    action=req.get('action')
+    action='analyze' if exercise else req.get('action')
     if action=='validate':return dict(fen=fen)
     if action=='pgn':return dict(raw=position_pgn(b.copy(),req['line']))
     if action!='analyze':raise ValueError('Unknown position command.')
@@ -2287,6 +2583,8 @@ def study_position(req):
     r=dict(num=b.fullmove_number,side=int(not b.turn),san=b.san(m),uci=m.uci(),solution=m.uci(),label='Best',phase=phase,fen=fen,before=cp,
            beforeMate=mate,plans=plans,theme=topic,reason=idea,choices=[x.uci() for x in b.legal_moves],depth=deep['depth'],nodes=deep['nodes'],
            changed=first['lines'][0][1][0]!=m.uci())
+    r.update(best=r['san'],hint=hint,clue=clue,forced=b.legal_moves.count()==1)
+    if exercise:return r
     return dict(position=True,suggestion=r,initial=cp,initialMate=mate,start=b.board_fen(),variant='Chess960' if b.chess960 else 'Standard',
                 players=[dict(name='White'),dict(name='Black')],result='*',raw=position_pgn(b.copy()),rows=[])
 
@@ -2702,7 +3000,7 @@ class Server(BaseHTTPRequestHandler):
             self.send({})
             threading.Thread(target=self.server.shutdown).start()
             return
-        if self.path not in ('/analyze','/settings','/auth','/variation','/games','/rescore','/archive-action','/focus','/benchmark','/report','/practice','/manage','/line','/position'): return self.send_error(404)
+        if self.path not in ('/analyze','/settings','/auth','/variation','/games','/rescore','/archive-action','/focus','/benchmark','/report','/practice','/manage','/line','/position','/exercise'): return self.send_error(404)
         try:
             size=int(self.headers['Content-Length'])
             if not 0<size<=(5000000 if self.path=='/archive-action' else 500000):
@@ -2714,6 +3012,7 @@ class Server(BaseHTTPRequestHandler):
                 result=enrich(json.loads(f.read_text()))
                 if state['game'] and state['game']['raw']==req['raw']:state.update(game=result)
                 return self.send(result)
+            if self.path=='/exercise':return self.send(study_position(req,True))
             if self.path=='/position':return self.send(study_position(req))
             if self.path=='/line':return self.send(describe_line(req))
             if self.path=='/report':return self.send(progress_report(req))
