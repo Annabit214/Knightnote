@@ -155,30 +155,87 @@ def parse(raw):
     return b,moves,dict(tc=tc,speed=speed if speed in SPEEDS else speed_name(tc),variant='Chess960' if b.chess960 else 'Standard',spent=spent,players=players,result=h['Result'],termination=h.get('Termination',''),raw=raw)
 
 def prob(cp): return 100/(1+math.exp(-.00368208*cp))
-def search(engine,b,n):
-    if b.is_game_over():
-        return [(100000*(1 if b.result()=='1-0' else -1 if b.result()=='0-1' else 0),[],0 if b.is_checkmate() else None)]
-    lines=engine.analyse(b,chess.engine.Limit(nodes=n),multipv=2)
-    return [(x['score'].white().score(mate_score=100000),x['pv'],x['score'].white().mate()) for x in lines]
+# One pass over every position, then targeted searches on both sides of a
+# decision. Scores in storage are always from White's point of view.
+BUDGETS=(6000,30000,150000,500000)
+class Paused(Exception): pass
 
-def classify(b,m,lines,after,book,previous):
-    cp,pv,_=lines[0]
+def played_position(b,m):
+    c=b.copy(stack=False)
+    c.push(m)
+    return c
+
+def material(b,side):
+    return sum(VALUES[x.piece_type]*(1 if x.color==side else -1) for x in b.piece_map().values())
+
+def capture_value(b,m):
+    if b.is_en_passant(m):return 1
+    return VALUES[b.piece_type_at(m.to_square)] if b.is_capture(m) else 0
+
+def loose_offer(b,m):
+    # Reject routine exchanges, protected destinations and pseudo-captures
+    # by pinned pieces. Only actual legal replies count.
+    if b.is_castling(m) or m.promotion:return False
+    v=VALUES[b.piece_type_at(m.from_square)]
+    if not 3<=v<=9:return False
+    paid=capture_value(b,m)
+    if paid>=v:return False
+    c=played_position(b,m)
+    for x in c.generate_legal_captures(to_mask=chess.BB_SQUARES[m.to_square]):
+        d=played_position(c,x)
+        back=any(d.generate_legal_captures(to_mask=chess.BB_SQUARES[m.to_square]))
+        if paid+(VALUES[c.piece_type_at(x.from_square)] if back else 0)<v:return True
+    return False
+
+def analyse_position(engine,b,budget,width=2,event=None):
+    outcome=b.outcome()
+    if outcome:
+        score=0 if outcome.winner is None else 100000 if outcome.winner else -100000
+        return dict(lines=[[score,[],0 if b.is_checkmate() else None]],depth=0,nodes=0,budget=0)
+    width=min(width,b.legal_moves.count())
+    # A node limit can interrupt a new iteration after only the first PV.
+    # Compare full lines at the same completed depth, excluding score bounds.
+    by_depth={}
+    nodes=0
+    with engine.analysis(b,chess.engine.Limit(nodes=budget),multipv=width) as stream:
+        for info in stream:
+            if event is not None and event.is_set():
+                stream.stop()
+                stream.wait()
+                raise Paused()
+            nodes=max(nodes,info.get('nodes',0))
+            if not info.get('pv') or not info.get('score') or info.get('upperbound') or info.get('lowerbound'):continue
+            depth=info.get('depth',0)
+            score=info['score'].white()
+            by_depth.setdefault(depth,{})[info.get('multipv',1)]=[score.score(mate_score=100000),[m.uci() for m in info['pv'][:16]],score.mate()]
+    for depth in sorted(by_depth,reverse=True):
+        ranked=by_depth[depth]
+        if len(ranked)==width and len({v[1][0] for v in ranked.values()})==width:
+            return dict(lines=[ranked[j+1] for j in range(width)],depth=depth,nodes=nodes,budget=budget)
+    raise ValueError('Stockfish did not return a complete comparison. Try again with a higher budget.')
+
+def unpack_position(record):
+    return [(cp,[chess.Move.from_uci(s) for s in pv],mate) for cp,pv,mate in record['lines']]
+
+def search(engine,b,n):
+    return unpack_position(analyse_position(engine,b,n))
+
+def classify(b,m,lines,after,book,previous,confirmed=False):
+    cp,pv,mate=lines[0]
     sign=1 if b.turn else -1
     p,q=prob(sign*cp),prob(sign*after)
     best=m==pv[0]
     loss=0 if best else max(0,p-q)
-    gap=p-prob(sign*lines[-1][0])
+    gap=p-prob(sign*lines[min(1,len(lines)-1)][0])
     tactical=gap>=10 or any(b.is_capture(x) or b.gives_check(x) for x in (m,pv[0]))
-    val=VALUES[b.piece_type_at(m.from_square)]
-    taken=0 if b.is_castling(m) else VALUES[b.piece_type_at(m.to_square) or 0]
-    b.push(m)
-    offered=3<=val<100 and any(x.to_square==m.to_square and val>taken and
-        (not b.is_attacked_by(not b.turn,m.to_square) or VALUES[b.piece_type_at(x.from_square)]+taken<val)
-        for x in b.legal_moves)
-    fork=sum(VALUES[b.piece_type_at(s)]>=3 for s in b.attacks(m.to_square) if b.color_at(s)==b.turn)>=2
-    b.pop()
-    if book: label='Book'
-    elif best and offered and 45<=q and p<90: label='Brilliant'
+    offered=loose_offer(b,m)
+    c=played_position(b,m)
+    fork=sum(VALUES[c.piece_type_at(s)]>=3 for s in c.attacks(m.to_square) if c.color_at(s)==c.turn)>=2
+    if c.is_checkmate():label='Best'
+    elif not best and cp*sign>=-90000 and after*sign < -90000:label='Blunder' if loss>=20 else 'Mistake'
+    elif not best and cp*sign>90000 and after*sign<=90000:label='Miss'
+    elif book: label='Book'
+    elif best and confirmed and offered and 45<=q and p<90 and len(lines)>1: label='Brilliant'
     elif best and gap>=14 and len(lines)>1: label='Great'
     elif best: label='Best'
     elif previous>=10 and p>=65 and q<56: label='Miss'
@@ -186,39 +243,115 @@ def classify(b,m,lines,after,book,previous):
     else: label=next(name for limit,name in [(2,'Excellent'),(5,'Good'),(10,'Inaccuracy'),(20,'Mistake'),(101,'Blunder')] if loss<limit)
     return label,round(loss,2),tactical,round(max(0,min(100,103.1668*math.exp(-.04354*loss)-3.1668)),1)
 
-def review(parsed,n,progress,prefix=None,prior=None):
+def verification_plan(positions,moves,baseline,n,book):
+    plan={}
+    def deepen(i,factor):
+        if baseline[i]['nodes']:plan[i]=max(plan.get(i,0),min(2000000,int(n*factor)))
+    for i,m in enumerate(moves):
+        b=positions[i]
+        lines=unpack_position(baseline[i])
+        cp,pv,mate=lines[0]
+        if not pv:raise ValueError('Game continues after a terminal position.')
+        after,_,am=baseline[i+1]['lines'][0]
+        gap=abs(prob(cp)-prob(lines[-1][0]))
+        delta=abs(prob(after)-prob(cp))
+        offer=loose_offer(b,m) or loose_offer(b,pv[0])
+        if mate is not None or am is not None or offer or delta>=8:
+            deepen(i,5);deepen(i+1,5)
+        elif delta>=3 or gap>=10:
+            deepen(i,3);deepen(i+1,3)
+        elif not book[i] and len(lines)>1 and abs(cp-lines[1][0])<=18:
+            deepen(i,2)
+    return plan
+
+def review(parsed,n,progress,prefix=None,prior=None,job=None,inspect=False):
     b,moves,data=parsed
-    rows=[]
+    start=b.copy()
+    positions=[start]
     opening=''
     if b.chess960:
         number=b.chess960_pos()
         opening='Chess960'+(' · #'+str(number) if number is not None else '')
     path='' if not b.chess960 and b.fen()==chess.STARTING_FEN else '-'
-    if prefix is not None: path=prefix
+    if prefix is not None:path=prefix
+    base_index=len(prior or [])
+    book=[]
+    phases=[]
+    for i,m in enumerate(moves):
+        b=positions[-1]
+        if b.is_game_over() or m not in b.legal_moves:raise ValueError('Illegal move or game already over.')
+        path=(path+' '+b.san(m)).strip() if path!='-' else '-'
+        if path in BOOK and BOOK[path]!='Opening line':opening=BOOK[path]
+        book.append(path in BOOK)
+        weight=sum(VALUES[p.piece_type] for p in b.piece_map().values() if p.piece_type not in (1,6))
+        phases.append('Endgame' if weight<=20 else 'Opening' if i+base_index<20 and (not path.startswith('-') or b.chess960) else 'Middlegame')
+        child=b.copy()
+        child.push(m)
+        positions.append(child)
+    cache=job.cache if job else {}
     with chess.engine.SimpleEngine.popen_uci(str(ENGINE)) as engine:
-        lines=search(engine,b,n)
-        data.update(start=b.board_fen(),initial=lines[0][0],nodes=n)
-        for i,m in enumerate(moves):
-            cp,pv,mate=lines[0]
-            if not pv: raise ValueError('Game continues after a terminal position.')
-            san=b.san(m)
-            path=(path+' '+san).strip()
-            if path in BOOK and BOOK[path]!='Opening line': opening=BOOK[path]
-            phase='Endgame' if sum(VALUES[p.piece_type] for p in b.piece_map().values() if p.piece_type not in (1,6))<=20 else 'Opening' if i+len(prior or [])<20 and (not path.startswith('-') or b.chess960) else 'Middlegame'
-            r=dict(num=b.fullmove_number,side=int(not b.turn),san=san,uci=m.uci(),best=b.san(pv[0]),line=b.variation_san(pv[:6]),before=cp,phase=phase)
-            r.update(extra(b,m,pv[0],lines),seconds=data['spent'][i])
-            b.push(m)
-            nxt=search(engine,b,n)
-            after,reply,am=nxt[0]
-            r.update(board=b.board_fen(),cp=after,mate=am,reply=b.variation_san(reply[:5]))
-            b.pop()
-            label,loss,tactic,acc=classify(b,m,lines,after,path in BOOK,rows[-1]['loss'] if rows else prior[-1]['loss'] if prior else 0)
-            r.update(label=label,loss=loss,tactic=tactic,acc=acc)
-            rows.append(r)
-            b.push(m)
-            lines=nxt
-            progress(i+1)
-    if b.is_game_over(): data['result']=b.result()
+        engine.configure({'Hash':64})
+        def run(i,budget,stage,done,total):
+            key=str(i)+'/'+str(budget)
+            if job:job.check()
+            if key not in cache:
+                cache[key]=analyse_position(engine,positions[i],budget,3 if inspect else 2,job.event if job else None)
+            if job:job.tick(stage,done,total)
+            return cache[key]
+        base=[]
+        for i in range(len(positions)):
+            base.append(run(i,n,'Reading positions',i+1,len(positions)))
+            if i:progress(i)
+        plan={} if inspect else verification_plan(positions,moves,base,n,book)
+        final=base.copy()
+        for j,(i,budget) in enumerate(sorted(plan.items())):
+            final[i]=run(i,budget,'Checking key positions',j+1,len(plan))
+        # If a candidate changed or its evaluation drifted, give it another
+        # independent look. Limit the total work even in long tactical games.
+        disputed=set()
+        def check_again(i):
+            if final[i]['nodes'] and final[i]['budget']<2000000:disputed.add(i)
+        if not inspect:
+            for i in plan:
+                first=base[i]['lines'][0]
+                now=final[i]['lines'][0]
+                if first[1][0]!=now[1][0] or abs(prob(first[0])-prob(now[0]))>3 or (first[2] is None)!=(now[2] is None):
+                    check_again(i)
+            for i,m in enumerate(moves):
+                own=next((v for v in final[i]['lines'] if v[1][0]==m.uci()),None)
+                follow=final[i+1]['lines'][0]
+                if own and (abs(prob(own[0])-prob(follow[0]))>=3 or (own[2] is None)!=(follow[2] is None)):
+                    check_again(i);check_again(i+1)
+        for j,i in enumerate(sorted(disputed)):
+            final[i]=run(i,min(2000000,max(n*8,final[i]['budget']*2)),'Resolving close calls',j+1,len(disputed))
+        if job:job.check()
+    rows=[]
+    data.update(start=start.board_fen(),initial=final[0]['lines'][0][0],nodes=n,initialMate=final[0]['lines'][0][2],
+                analysis=dict(version=2,positions=len(base),verified=len(set(plan)|disputed),rechecked=len(disputed),nodes=sum(x['nodes'] for x in cache.values())))
+    for i,m in enumerate(moves):
+        b=positions[i];child=positions[i+1]
+        root=final[i];follow=final[i+1]
+        lines=unpack_position(root)
+        cp,pv,mate=lines[0]
+        after,reply,am=unpack_position(follow)[0]
+        # A move that was searched at the root has a paired score at the
+        # exact same depth as the first choice. Keep the new board evaluation
+        # for the graph. Prefer a confirmed mating score or a terminal result.
+        paired=next((s for s,v,_ in lines if v[0]==m),None)
+        estimate=after if paired is None or am is not None or not reply or abs(paired)>90000 else paired
+        changed=base[i]['lines'][0][1][0]!=pv[0].uci()
+        checked=i in plan or i in disputed or inspect
+        engine_info=dict(depth=root['depth'],replyDepth=follow['depth'],nodes=root['nodes'],replyNodes=follow['nodes'],
+            checked=checked,changed=changed,paired=paired,comparison=estimate,
+            uncertain=paired is not None and abs(prob(paired)-prob(after))>=4 and bool(reply))
+        r=dict(num=b.fullmove_number,side=int(not b.turn),san=b.san(m),uci=m.uci(),best=b.san(pv[0]),line=b.variation_san(pv[:10]),
+               before=cp,beforeMate=mate,phase=phases[i],engine=engine_info,candidates=root['lines'],response=follow['lines'][0][1])
+        r.update(extra(b,m,pv[0],lines),seconds=data['spent'][i])
+        r.update(board=child.board_fen(),cp=after,mate=am,reply=child.variation_san(reply[:10]))
+        label,loss,tactic,acc=classify(b,m,lines,estimate,book[i],rows[-1]['loss'] if rows else prior[-1]['loss'] if prior else 0,checked and not engine_info['uncertain'])
+        r.update(label=label,loss=loss,tactic=tactic,acc=acc)
+        rows.append(r)
+    if child.is_game_over():data['result']=child.result()
     return dict(data,rows=rows,opening=opening or 'Custom line')
 
 HTML=r"""<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Knightnote · Game review</title>
@@ -259,8 +392,16 @@ i svg,.sq i svg{width:80%;height:80%;position:static;filter:none}
 main:has(#stage[hidden]){display:block;max-width:470px;margin-top:12vh}main:has(#stage[hidden]) aside{height:auto;min-height:280px}main:has(#stage[hidden]) #content{padding:32px;gap:22px}main:has(#stage[hidden]) #tabs{display:none}
 #gTabs .profile{flex:1;display:flex;align-items:center;gap:8px;flex-wrap:wrap}#gTabs{gap:15px}.context{display:flex;align-items:center;gap:4px;color:#bcc4bd;font-size:12px;cursor:pointer}.context small{display:block;font-size:10px}.context input,#games .context input{width:15px;height:15px;min-width:15px;flex:none;margin:0;accent-color:var(--lime)}.gameTools{display:grid;gap:10px}.gameTools button{width:100%}#games>.row:first-child{flex-wrap:wrap}#botError{color:#ff958b}.gameTools .context{justify-content:center}
 @media(max-width:760px){.gameTools{grid-column:1;grid-row:2}.gameRow .gameTools button{grid-area:auto}.context span{font-size:10px}#gTabs .profile{justify-content:center}#games .filters select{padding:6px}#games .filters{margin:6px 0}}
+.turn{display:inline;font:inherit;background:none;color:var(--lime);padding:0;font-weight:650;line-height:1.45;text-align:left}
+.note{padding:12px 14px;background:#2e3430;font-size:14px;line-height:1.45}.note .guide{margin:0;font-weight:550;font-size:11px;gap:8px}.note p{margin-top:5px}.lesson{color:#c7d2c8}
+.planRow{display:flex;align-items:stretch;gap:6px}.plan{white-space:normal;flex:1;min-width:0;flex-direction:column;gap:2px;background:#343936;padding:6px 2px;font-size:12px}.plan b{font-size:14px}.plan small{font-size:11px;font-weight:500}
+.steps{display:flex;flex-wrap:wrap;gap:6px}.steps button{padding:8px;font-size:13px}.picked,.picked small{color:var(--lime);background:#415338}
+.dataRow{align-items:flex-start;gap:4px}.dataRow details{flex:1;font-size:12px}.dataRow button{font-size:12px;white-space:nowrap}.dataRow details[open]{line-height:1.5}.dataRow p{margin:6px 0}
+#jobPanel{display:grid;gap:14px;padding:16px 0;overflow-wrap:anywhere}#jobStatus{font-variant-numeric:tabular-nums}#jobBtn{color:var(--lime)}#bench{display:flex;margin-bottom:6px}
+#content:has(.steps) .actions{margin-top:auto}
+@media(max-height:805px) and (min-width:921px){.note{font-size:13px;line-height:1.35;padding:10px 12px}.note p{margin-top:4px}.steps button{padding:6px}.moves button{padding:7px}}
 </style>
-<header><div><span class="logo" id="logo"></span><span class="brand">Knight<b>note</b></span><span class="push"></span><span class="engine">Stockfish 19 · Local</span><button id="gamesBtn" hidden onclick="openGames()">Games</button><button onclick="library()">History</button><button onclick="preferences()">Settings</button><button class="primary" onclick="openImport()">＋ New game</button></div></header>
+<header><div><span class="logo" id="logo"></span><span class="brand">Knight<b>note</b></span><span class="push"></span><span class="engine">Stockfish 19 · Local</span><button id="jobBtn" hidden onclick="jobButton()">Analyzing…</button><button id="gamesBtn" hidden onclick="openGames()">Games</button><button onclick="library()">History</button><button onclick="preferences()">Settings</button><button class="primary" onclick="openImport()">＋ New game</button></div></header>
 <main><section><div class="person" id="topPlayer"></div><div id="stage"><div id="eval"></div><div id="board" aria-label="Chess position"></div></div><div class="person" id="bottomPlayer"></div><nav id="controls"></nav></section>
 <aside><div class="tabs" id="tabs"></div><div id="content"></div></aside></main>
 <dialog id="games"><div class="row"><h1>Games</h1><small id="gCount"></small><button onclick="botImport()">Import bot PGN</button><small id="botNotice"></small><button class="push" onclick="$('games').close()" aria-label="Close games">✕</button></div>
@@ -276,7 +417,8 @@ main:has(#stage[hidden]){display:block;max-width:470px;margin-top:12vh}main:has(
 <div class="tabs"><button id="pref0" onclick="panel(0)">General</button><button id="pref1" onclick="panel(1)">Accounts</button><button id="pref2" onclick="panel(2)">Report a bug</button></div><div id="panel0"><p><a style="color:var(--lime)" href="/">Knightnote</a> · Drag this link to your bookmarks bar.</p><h3>Local profile</h3><p class="muted">Match player names in your PGNs. Reviews are shared by this computer’s OS account.</p>
 <input id="optalias" placeholder="Your player name"><input id="optother" placeholder="Other chess username">
 <label>Review perspective<select id="optside"><option value="auto">Match my name, otherwise winner or White</option><option value="0">White</option><option value="1">Black</option></select></label>
-<label>Move rating model<select id="optmodel"><option value="builtin">Built-in</option><option value="local">Local models when available</option></select></label><small id="modelInfo"></small><label>Default search<select id="optdepth"><option value="6000">Quick</option><option value="30000">Balanced</option><option value="150000">Deep</option></select></label>
+<label>Move rating model<select id="optmodel"><option value="builtin">Built-in</option><option value="local">Local models when available</option></select></label><small id="modelInfo"></small><label>Default search<select id="optdepth"><option value="6000">Quick</option><option value="30000">Balanced</option><option value="150000">Deep</option><option value="500000">Expert</option></select></label>
+<button onclick="benchmark()" id="bench">Test this computer</button><small id="benchResult" role="status">Measure Stockfish speed for a suggested search setting.</small>
 <label>Move pieces<select id="optinput"><option value="both">Click or drag</option><option value="click">Click then click</option><option value="drag">Drag only</option></select></label><label>Playback<select id="optspeed"><option value="1800">Slow</option><option value="950">Normal</option><option value="450">Fast</option></select></label>
 <label>Engine arrows<select id="optarrows"><option value="show">Show suggestions and threats</option><option value="hide">Hide arrows</option></select></label><label>Evaluation bar<select id="optbar"><option value="show">Show</option><option value="hide">Hide</option></select></label>
 </div><div hidden id="panel1"><h3>Connected accounts</h3><p class="muted">Accounts and cached games stay in ~/.knightnote across updates. Games requests the public archive from the selected site when downloads are enabled. They do not change website permissions. Games are never uploaded. Connecting or disconnecting saves settings immediately.</p><p class="green" id="authmsg" role="status"></p><div id="accounts"></div></div>
@@ -285,12 +427,15 @@ main:has(#stage[hidden]){display:block;max-width:470px;margin-top:12vh}main:has(
 <p><a target="_blank" rel="noreferrer" href="https://github.com/Annabit214/Knightnote/issues/new?title=Bug%3A%20&amp;body=What%20happened%3F%0A%0ASteps%20to%20reproduce%0A1.%20%0A%0AExpected%20result%0A%0AOperating%20system%20and%20browser%0A">Open bug report draft ↗</a></p>
 <p class="muted">Knightnote does not attach logs or game data. Review and submit the draft yourself.</p></div>
 <button class="wide primary" onclick="applySettings()">Save settings</button></dialog>
-<dialog id="importer"><div class="row"><h1>New game</h1><button class="push" onclick="closeImport()">✕</button></div><p>Paste a PGN or type moves in chess notation.</p>
+<dialog id="importer"><div class="row"><h1>New game</h1><button class="push" onclick="closeImport()" aria-label="Close import">✕</button></div>
+<div id="jobPanel" hidden><h2 id="jobTitle"></h2><progress id="jobMeter" aria-label="Analysis progress"></progress><span id="jobStatus" role="status"></span><div class="row">
+<button id="pauseJob" onclick="jobAction('pause')">Pause &amp; save</button><button id="resumeJob" class="primary" onclick="jobAction('resume')">Resume</button><button id="discardJob" onclick="jobAction('discard')">Discard</button><button class="push" onclick="closeImport()">Minimize</button></div><small>Progress is saved on this device. You can close the tab while Stockfish works.</small></div>
+<div id="startPanel"><p>Paste a PGN or type moves in chess notation.</p>
 <textarea id="pgn" placeholder="1. e4 e5 2. Nf3 Nc6 3. Bb5 a6" spellcheck="false"></textarea>
 <div class="row"><button onclick="$('file').click()">Upload PGN</button><input hidden type="file" id="file" accept=".pgn,.txt"></div>
 <br><div class="row"><label style="flex:1">Variant<select id="variant" onchange="$('positionBox').hidden=this.value!='960'"><option value="">Auto from PGN</option><option value="960">Chess960</option></select></label><label style="flex:1">Game speed<select id="speed"><option value="">Auto from PGN</option><option>Bullet</option><option>Blitz</option><option>Rapid</option><option>Classical</option></select></label></div>
 <label id="positionBox" hidden>Chess960 start number <input style="width:110px" id="position" type="number" min="0" max="959" placeholder="0–959"><p class="muted">Leave blank for a PGN with FEN. Castle by moving the king onto its rook.</p></label>
-<p class="muted">Choose speed for moves without timing data. A manual override uses a representative time control for estimates.</p><label>Analysis depth<select id="depth"><option value="6000">Quick · 6k nodes per position</option><option selected value="30000">Balanced · 30k nodes per position</option><option value="150000">Deep · 150k nodes per position</option></select></label>
+<p class="muted">Choose speed for moves without timing data. A manual override uses a representative time control for estimates.</p><label>Analysis depth<select id="depth"><option value="6000">Quick · 6k nodes per position</option><option selected value="30000">Balanced · 30k nodes per position</option><option value="150000">Deep · 150k nodes per position</option><option value="500000">Expert · 500k nodes per position</option></select></label><p class="muted">Stockfish searches deeper when the top moves are close, a piece is offered or the evaluation changes sharply.</p></div>
 <div id="err" role="alert"></div><button class="primary wide" id="run" onclick="analyze()">Analyze game</button><p class="muted" style="margin-top:12px">Processed on this device. Reviews are saved in ~/.knightnote/reviews.</p></dialog>
 <script>
 const $=id=>document.getElementById(id),esc=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;')
@@ -324,16 +469,100 @@ function perspective(){
  let i=game.players.findIndex(p=>names.includes(p.name.toLowerCase()))
  return cfg.side=='auto'||!cfg.side?(i<0?+(game.result=='0-1'):i):+cfg.side
 }
+let preview=null,focusMove=null,searching=false,focusError=''
+const reviewMove=()=>focusMove||current()
+const inLine=()=>!!preview
+const activeLine=()=>preview?.r.plans[preview.choice]
+function plyName(r,index,san){
+ let offset=index+r.side
+ return (r.num+Math.floor(offset/2))+(offset%2?'…':'. ')+san
+}
+function previewBoard(){
+ let {r,step}=preview,plan=activeLine(),frame=plan.steps[step-1]
+ return {board:frame?frame[2]:r.fen.split(' ')[0],uci:frame?frame[0]:'',cp:step?plan.cp:r.before,mate:step?plan.mate:r.beforeMate,preview:true,
+         text:step?plyName(r,step-1,frame[1]):'Before '+num(r)}
+}
 function summary(){
- let i=perspective(),texts=[]
+ let side=perspective(),mine=rows().filter(r=>r.side==side&&!r.forced)
+ let phases=[]
  for(let phase of ['Opening','Middlegame','Endgame']){
- let a=rows().filter(r=>r.phase==phase);if(!a.length)continue
- let delta=(chance(a.at(-1).cp)-chance(a[0].before))*(i?-1:1)
- let end=i?-a.at(-1).cp:a.at(-1).cp
- texts.push((delta>10?'gained ground':delta< -10?'lost ground':end>160?'held the advantage':end< -160?'stayed under pressure':'kept it close')+' in the '+phase.toLowerCase())
+  let a=rows().filter(r=>r.phase==phase);if(!a.length)continue
+  let sign=side?-1:1,delta=sign*(chance(a.at(-1).cp)-chance(a[0].before)),end=sign*a.at(-1).cp
+  let label=phase.toLowerCase()
+  let text=delta>13?(end>90?'took the lead':'fought back'):delta< -13?(end< -90?'fell behind':'gave up ground'):end>180?'kept the advantage':end< -180?'stayed under pressure':'kept it close'
+  if(phase=='Opening')text=delta>13?'came out of the opening ahead':delta< -13?'lost ground in the opening':end>180?'finished the opening ahead':end< -180?'finished the opening under pressure':'kept the opening close'
+  if(phase!='Opening')text+=' in the '+label
+  phases.push(text)
  }
- if(texts.length==3&&texts[1].split(' in ')[0]==texts[2].split(' in ')[0]){texts.pop();texts[1]+=' and endgame'}
- return '<div class="brief"><b>'+sideName(i)+'</b> '+texts.join(' and ')+'.</div>'
+ let key=mine.filter(r=>r.loss>=5||r.label=='Miss').sort((a,b)=>(b.theme=='Missed mate')-(a.theme=='Missed mate')||b.loss-a.loss)[0]||mine.filter(r=>r.label=='Great'||r.label=='Brilliant').sort((a,b)=>b.gap-a.gap)[0]
+ let title=sideName(side)+' '+(phases.length>1?phases.slice(0,-1).join(', ')+' and '+phases.at(-1):phases[0])+'.'
+ return '<div class="brief">'+esc(title)+(key?' <button class="turn" onclick="go('+(rows().indexOf(key)+1)+',1)">'+(key.loss>=5||key.label=='Miss'?'Revisit ':'Highlight ')+num(key)+' · '+esc(key.theme)+' ↗</button>':'')+'</div>'
+}
+function note(r){
+ let guide=!preview&&cfg.arrows!='hide'&&r.solution!=r.uci&&r.label!='Book'?'<div class="guide"><span>➜ Best</span>'+(r.red?.length?'<span>➜ Reply</span>':'')+'</div>':''
+ let message=r.reason||r.warning||why[r.label]
+ return '<div class="note"><div class="row"><b>'+esc(r.theme||r.phase)+'</b><span class="push"></span>'+guide+'</div><p>'+esc(message)+'</p>'+(r.lesson?'<p class="lesson">'+esc(r.lesson)+'</p>':'')+'</div>'
+}
+function planButton(p,i,active=false){
+ return '<button class="plan '+(active?'picked':'')+'" onclick="look('+i+',1)"><small>'+p.title+'</small><b>'+p.steps[0][1]+'</b></button>'
+}
+function searchDetail(r){
+ let e=r.engine
+ if(!e)return 'Saved review · analyze again for the latest comparison.'
+ return 'Depth '+e.depth+' · '+e.nodes.toLocaleString()+' nodes'+(e.checked?' · deeper search':'')+(e.changed?'. The top choice changed during verification.':'')+(e.uncertain?' The two searches disagree on the evaluation. Treat this grade as provisional.':'')+
+ (r.gap<2&&r.second?' The top two moves are close in winning chances.':'')
+}
+function explain(r){
+ let plans=r.plans||[]
+ let accessible=!branch.length
+ return note(r)+
+ (accessible?'<div class="planRow"><button class="plan" onclick="look(0,0)">Before</button>'+plans.map((p,i)=>planButton(p,i)).join('')+'</div>':'')+
+ '<div class="row dataRow"><details><summary>'+r.acc+'% accuracy'+(r.elo?' · ≈ '+r.elo+' Elo':'')+(r.loss>=2?' · −'+Math.round(r.loss)+' pp':'')+(r.engine?.uncertain?' · provisional':'')+'</summary><p>'+esc(searchDetail(r))+'</p><p>'+r.phase+(r.seconds!=null?' · '+r.seconds+'s':'')+(r.loss>=2?' · '+r.loss+' percentage points of estimated winning chances lost':'')+'</p>'+cohort(r)+'</details>'+
+ (accessible?'<button class="turn push" id="deepen" '+(searching?'disabled':'')+' onclick="deeper()">'+(searching?'Searching…':focusMove?'Original review':'Go deeper')+'</button>':'')+'</div>'+
+ (focusError?'<small role="alert">'+esc(focusError)+'</small>':'')+(focusMove?'<small>Focused search · 2M nodes per position. The saved game is unchanged.</small>':'')
+}
+function look(choice,step){
+ stop();cancelDrag();selected=''
+ let r=reviewMove(),plan=r.plans[choice]
+ preview={r,choice,step:Math.min(Math.max(step,0),plan.steps.length)}
+ render()
+}
+function walk(step){look(preview.choice,step)}
+function closeLine(){preview=null;render()}
+function lineView(){
+ let {r,step,choice}=preview,p=activeLine()
+ let next=p.steps[step]
+ return '<div class="row"><h2>Compare lines</h2><button class="push turn" onclick="closeLine()">Back to review ×</button></div>'+
+ '<div class="muted">'+num(r)+' · '+r.label+'</div>'+note(r)+
+ '<div class="planRow">'+r.plans.map((v,j)=>planButton(v,j,j==choice)).join('')+'</div>'+
+ '<div class="steps"><button class="'+(!step?'picked':'')+'" onclick="walk(0)">Before</button>'+p.steps.map((x,j)=>'<button class="'+(j+1==step?'picked':'')+'" onclick="walk('+(j+1)+')">'+plyName(r,j,x[1])+'</button>').join('')+'</div>'+
+ '<div class="row"><button onclick="walk('+(step-1)+')" '+(!step?'disabled':'')+'>‹ Previous</button><small class="push">'+step+' / '+p.steps.length+'</small><button class="push" onclick="walk('+(step+1)+')" '+(!next?'disabled':'')+'>Next ›</button></div>'+
+ '<p class="muted">'+(next?'Next in this line · '+plyName(r,step,next[1]):'End of the saved line')+'</p>'+
+ '<p class="muted">The bar shows '+(step?'the evaluation of the first move in this line.':'the position before the decision.')+' Use ← and → to step through. Esc returns to the game.</p>'+
+ '<div class="row actions"><button onclick="closeLine()">Return to game</button><button class="primary" onclick="tryHere()">Play from here</button></div>'
+}
+async function deeper(){
+ if(searching)return
+ if(focusMove){focusMove=null;render();return}
+ let ticket=++version
+ searching=true;focusError='';stop();render()
+ try{
+ let r=await request('/focus',{raw:game.raw,at:at-1,line:[current().uci],loss:rows().slice(0,at-1).map(x=>x.modelLoss??x.loss)})
+ if(ticket==version){focusMove=r;preview=null}
+ }catch(e){if(ticket==version)focusError=e.message}
+ finally{if(ticket==version){searching=false;render()}}
+}
+async function tryHere(){
+ let n=preview.step,index=at-1,steps=activeLine().steps.slice(0,n)
+ if(!n){go(index,1);return}
+ go(index,1)
+ let ticket=++version
+ busy=true;render()
+ try{
+  let r=await request('/variation',{raw:game.raw,at:index,line:steps.map(x=>x[0]),loss:rows().slice(0,index).map(x=>x.modelLoss??x.loss).concat(Array(n-1).fill(0))})
+  if(ticket==version){branch=[...steps.slice(0,-1).map(x=>({uci:x[0],san:x[1],seed:true,loss:0})),r]}
+ }catch(e){if(ticket==version)alert(e.message)}
+ finally{if(ticket==version){busy=false;render()}}
 }
 const players=()=>columns('',(_,i)=>'<div class="player"><span class="dot '+(i?'black':'')+'"></span>'+esc(game.players[i].name)+'</div>')
 const strengths=()=>columns('Played like', (a,i)=>'<strong title="Experimental game rating">'+rating(a,i)+'</strong>')
@@ -344,20 +573,11 @@ function overview(){
  let labels=Object.keys(icons).map(l=>columns('<button title="'+why[l]+'" onclick="jump(\''+l+'\')">'+badge(l)+l+'</button>',a=>'<strong style="color:'+icons[l][1]+'">'+a.filter(r=>r.label==l).length+'</strong>')).join('')
  return '<div><div class="opening">'+esc(game.speed||'Unknown')+' · '+esc(game.opening)+'</div>'+summary()+'</div>'+graph()+'<div class="grid">'+players()+accuracy()+'</div><div class="grid labels">'+labels+'</div><div class="grid divider">'+strengths()+'</div><div class="grid mini">'+skills()+'</div><div class="row actions"><button onclick="go(at,2)">More stats</button><button class="primary" onclick="go(1,1)">Start review →</button></div>'
 }
-function explain(r){
- let text=r.detail?sideName(r.side)+' '+r.detail+'.<br>':''
- text+=[r.warning,r.reason].filter(Boolean).join(' ')||why[r.label]
- if(r.label=='Great'&&r.second)text+=' '+r.second+' costs '+r.gap+' points of winning chances.'
- else if(r.loss>=2)text+=' This costs about '+Math.round(r.loss)+' percentage points of winning chances.'
- if(!r.reason&&!r.warning&&r.best!=r.san&&r.idea&&!r.idea.startsWith('moves the')&&r.idea!=r.detail)text+=' '+r.best+' '+r.idea+'.'
- let guide=cfg.arrows!='hide'&&r.solution!=r.uci&&r.label!='Book'?'<div class="guide"><span>➜ Best move</span>'+(r.red?.length?'<span>➜ Reply'+(r.red.length>1?' options':'')+'</span>':'')+'</div>':''
- return '<div class="note">'+guide+text+'<br><b>Best line</b> '+r.line+(r.reply&&r.best!=r.san?'<br>After '+r.san+' · '+r.reply:'')+'</div><div class="muted">'+r.phase+' · '+r.acc+'% accuracy'+(r.seconds!=null?' · '+r.seconds+'s':'')+'<br>'+cohort(r)+'</div>'
-}
 function stats(){
  const metric=(title,f)=>columns(title,(a,i)=>'<strong>'+(!a.length?'—':f(a,i))+'</strong>')
  const count=(name,test)=>metric(name,a=>a.filter(test).length)
  const mean=(name,key)=>metric(name,a=>a[0][key]==null?'—':(a.reduce((n,x)=>n+x[key],0)/a.length).toFixed(1))
- return '<h2>Advanced stats</h2><div class="grid metrics">'+players()+accuracy()+strengths()+skills()+'</div><small>Choose a skill to review its biggest drop. Skill scores exclude forced moves. Counts in parentheses. Small samples can be misleading.</small><div class="grid metrics">'+
+ return '<div class="row"><h2>Advanced stats</h2><button class="turn push" onclick="rerun()">Analyze again</button></div><div class="grid metrics">'+players()+accuracy()+strengths()+skills()+'</div><small>Choose a skill to review its biggest drop. Skill scores exclude forced moves. Counts in parentheses. Small samples can be misleading.</small><div class="grid metrics">'+
  count('Book moves',r=>r.label=='Book')+count('Opening slips',r=>r.phase=='Opening'&&r.loss>=5)+count('Tactical misses',r=>r.tactic&&r.loss>=10)+count('Forks played',r=>r.fork)+count('Checks',r=>/[+#]/.test(r.san))+count('Winning chances missed',r=>r.label=='Miss')+metric('Critical moves found',a=>{let b=a.filter(r=>r.critical);return b.length?b.filter(r=>r.best==r.san).length+' / '+b.length:'—'})+
  mean('Avg. centipawn loss','cpLoss')+mean('Center control','center')+mean('King zone under attack','pressure')+
  count('Only legal move',r=>r.forced)+count('Recaptures',r=>r.recapture)+
@@ -542,7 +762,7 @@ async function library(){
 async function loadGame(key){game=await request('/game/'+key);$('history').close();flip=!!perspective();go(0,0)}
 const path=d=>'<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="'+d+'"/></svg>'
 function arrows(r){
- if(!r||training||r.solution==r.uci||!r.solution||r.label=='Book'||cfg.arrows=='hide')return
+ if(!r||training||preview||r.solution==r.uci||!r.solution||r.label=='Book'||cfg.arrows=='hide')return
  const xy=s=>{
   let x=s.charCodeAt(0)-97,y=8-Number(s[1])
   return [(flip?7-x:x)*100+50,(flip?7-y:y)*100+50]
@@ -565,11 +785,12 @@ function board(){
  bar.hidden=cfg.bar=='hide'
  bar.innerHTML='<div style="'+(flip?'top':'bottom')+':0;height:'+chance(c)+'%"></div><span style="'+(white!=flip?'bottom':'top')+':5px;color:'+(white?'#151815':'white')+'">'+(r?.mate!=null?(r.mate?'M'+Math.abs(r.mate):'Mate'):(Math.abs(c)/100).toFixed(1))+'</span>'
  bar.title=score(c)
+ if(preview)bar.title='Line evaluation · '+score(c)
  let cells=s.replaceAll('/','').replace(/[1-8]/g,n=>' '.repeat(+n)).split('')
  if(flip)cells.reverse()
  $('board').innerHTML=cells.map((p,i)=>{
  let x=i%8,y=i>>3,f='abcdefgh'[flip?7-x:x],rank=flip?1+y:8-y,key=f+rank,end=r?.uci.slice(2,4)==key
- return '<div data-key="'+key+'" class="sq '+((x+y)%2?'dark ':'')+(end||r?.uci.slice(0,2)==key?'active':'')+'">'+(!x?'<small>'+rank+'</small>':'')+(y==7?'<small class="file">'+f+'</small>':'')+(pieces[p]||'')+(end?badge(r.label):'')+'</div>'
+ return '<div data-key="'+key+'" class="sq '+((x+y)%2?'dark ':'')+(end||r?.uci.slice(0,2)==key?'active':'')+'">'+(!x?'<small>'+rank+'</small>':'')+(y==7?'<small class="file">'+f+'</small>':'')+(pieces[p]||'')+(end&&r?.label&&!training?badge(r.label):'')+'</div>'
  }).join('')
  arrows(r)
  ;['topPlayer','bottomPlayer'].forEach((id,j)=>{
@@ -577,18 +798,20 @@ function board(){
  $(id).innerHTML='<span class="avatar">'+pieces[side?'k':'K']+'</span>'+esc(p?.name||sideName(side))+' <small>'+esc(p?.elo||'')+'</small>'+(result&&result!='*'?'<span class="push result '+(win?'won':'')+'">'+(win?'1':result=='1/2-1/2'?'½':'0')+'</span>':'')
  })
  let paths=['M6 5v14M18 5l-7 7 7 7','M15 5l-7 7 7 7',timer?'M8 5v14M16 5v14':'M7 4l12 8-12 8z','M9 5l7 7-7 7','M18 5v14M6 5l7 7-7 7','M4 8h16l-4-4M20 16H4l4 4']
- $('controls').innerHTML='<span id="pos">'+(r?num(r):'Start')+'</span>'+paths.map((d,i)=>'<button title="'+['Start','Previous','Play / pause','Next','End','Flip board'][i]+'" onclick="control('+i+')" '+((i<2&&!at&&!branch.length||i>2&&i<5&&at==rows().length)?'disabled':'')+'>'+path(d)+'</button>').join('')
+ $('controls').innerHTML='<span id="pos">'+(r?.text||(r?num(r):'Start'))+'</span>'+paths.map((d,i)=>'<button title="'+['Start','Previous','Play / pause','Next','End','Flip board'][i]+'" onclick="control('+i+')" '+((preview?i==2||i<2&&!preview.step||i>2&&i<5&&preview.step==activeLine().steps.length:i<2&&!at&&!branch.length||i>2&&i<5&&at==rows().length)?'disabled':'')+'>'+path(d)+'</button>').join('')
 }
 function stop(){clearInterval(timer);timer=null}
 function control(i){
  if(!game)return
  if(i==5){flip=!flip;selected='';board();return}
+ if(preview){if(i!=2)walk([0,preview.step-1,0,preview.step+1,activeLine().steps.length][i]);return}
  if(branch.length&&i==1){undoLine();return}
  if(i==2){resetPlay();if(timer)stop();else{if(at==rows().length)at=0;timer=setInterval(()=>{if(++at>=rows().length)stop();render()},+cfg.speed||950)}render();return}
  go([0,at-1,0,at+1,rows().length][i])
 }
 function go(n,t=tab){stop();resetPlay();at=Math.max(0,Math.min(n,rows().length));tab=t;render()}
-document.onkeydown=e=>{if(document.querySelector('dialog[open]')||e.target.tagName=='INPUT')return
+document.onkeydown=e=>{if(document.querySelector('dialog[open]')||['INPUT','TEXTAREA','SELECT'].includes(e.target.tagName))return
+ if(e.key=='Escape'&&preview){closeLine();return}
  if(['ArrowLeft','ArrowRight','Home','End'].includes(e.key)){e.preventDefault();control({ArrowLeft:1,ArrowRight:3,Home:0,End:4}[e.key])}}
 function graph(){
  let a=[game.initial,...rows().map(r=>r.cp)],X=i=>4+392*i/(a.length-1),Y=c=>45-39*Math.tanh(c/440)
@@ -601,14 +824,14 @@ function seek(e,el,click){let f=(e.clientX-el.getBoundingClientRect().left)/el.c
 const columns=(title,fn)=>'<div>'+title+'</div>'+[0,1].map(i=>fn(rows().filter(r=>r.side==i),i)).join('')
 function jump(l){let i=rows().findIndex((r,j)=>j>=at&&r.label==l);if(i<0)i=rows().findIndex(r=>r.label==l);if(i>=0)go(i+1,1);else alert('No '+l.toLowerCase()+' moves in this game. '+why[l])}
 function moves(){
- let r=current(),list=''
+ let r=reviewMove(),list=''
  rows().forEach((x,i)=>{if(!i||!x.side)list+='<div><small>'+x.num+'.</small>'+(!i&&x.side?'<span></span>':'')
  list+='<button class="'+(i+1==at?'selected':'')+'" onclick="go('+(i+1)+')">'+x.san+badge(x.label)+'</button>'
  if(x.side||i==rows().length-1)list+='</div>'})
  return (game.variant=='Chess960'?'<small>Chess960 · Castle by moving the king onto its rook.</small>':'')+graph()+(r?'<h2 class="row">'+badge(r.label)+num(r)+' · '+r.label+'<small class="push">'+score(r.before)+' → '+score(r.cp)+'</small></h2>'+explain(r):'<h2>Starting position</h2>')+'<div class="moves">'+list+'</div><div class="row actions"><button onclick="retry()">Practice</button><button class="primary" onclick="nextError()">Next slip →</button></div>'
 }
 let branch=[],training=null,selected='',drag=null,busy=false,version=0
-const displayed=()=>branch.at(-1)||current()
+const displayed=()=>preview?previewBoard():branch.at(-1)||focusMove||current()
 const legal=()=>displayed()?.next||rows()[0]?.choices||[]
 function selectSquare(key){
  selected=key
@@ -619,7 +842,7 @@ function selectSquare(key){
 }
 function cancelDrag(){drag?.ghost?.remove();drag=null}
 $('board').onpointerdown=e=>{
- if(!game||busy||e.button!==0||drag)return
+ if(!game||preview||busy||e.button!==0||drag)return
  let sq=e.target.closest('.sq');if(!sq)return
  stop();e.preventDefault()
  let key=sq.dataset.key,source=legal().some(m=>m.startsWith(key))
@@ -647,7 +870,7 @@ $('board').onpointerup=e=>{
  if(ghost&&end&&legal().some(m=>m.startsWith(key+end)))playMove(key+end)
  else if(ghost||cfg.input=='drag'||old==key)selectSquare('')
 }
-function resetPlay(){cancelDrag();version++;branch=[];training=null;selected='';busy=false}
+function resetPlay(){cancelDrag();preview=null;focusMove=null;focusError='';searching=false;version++;branch=[];training=null;selected='';busy=false}
 async function playMove(move){
  selectSquare('')
  if(legal().some(m=>m.startsWith(move)&&m.length==5)&&move.length==4){
@@ -667,27 +890,32 @@ async function playMove(move){
 }
 function variationView(){
  let r=branch.at(-1)
- return '<h2>Explore a line</h2><p>From '+(current()?num(current()):'the start')+' · '+branch.map(num).join(' ')+'</p>'+
+ return '<h2>Explore a line</h2><p>From '+(current()?num(current()):'the start')+' · '+branch.map(x=>x.seed?x.san:num(x)).join(' ')+'</p>'+
  (r?'<h2 class="row">'+badge(r.label)+num(r)+' · '+r.label+'<small class="push">'+score(r.before)+' → '+score(r.cp)+'</small></h2>'+explain(r):'')+
- '<p>'+(busy?'Stockfish is evaluating…':r?.terminal?'Game over · '+r.terminal:'Play another response on the board.')+'</p><small>30k nodes per position. Your saved game stays unchanged.</small><div class="row"><button onclick="undoLine()" '+(busy?'disabled':'')+'>Undo</button><button class="primary" onclick="go(at,1)">Return to game</button></div>'
+ '<p>'+(busy?'Stockfish is evaluating…':r?.terminal?'Game over · '+r.terminal:'Play another response on the board.')+'</p><small>Adaptive 30k search. Your saved game stays unchanged.</small><div class="row"><button onclick="undoLine()" '+(busy?'disabled':'')+'>Undo</button><button class="primary" onclick="go(at,1)">Return to game</button></div>'
 }
-function undoLine(){if(!busy){branch.pop();render()}}
+function undoLine(){if(!busy){branch.pop();while(branch.at(-1)?.seed)branch.pop();render()}}
 function checkTry(correct){
  if(correct){let t=training;go(at+1,1);$('content').insertAdjacentHTML('afterbegin','<b class="green">Correct! '+t.best+' was the top choice.</b>')}
  else $('hint').textContent='That was a legal alternative, but not Stockfish’s first choice. '+training.hint
 }
 function retry(){
  let a=rows().filter(r=>r.side==perspective()&&r.loss>=5&&!r.forced)
- let target=current()?.loss>=5?current():a.length?worst(a):worst(rows())
+ let target=(current()?.loss>=5||current()?.label=='Miss'||current()?.label=='Mistake')?current():a.length?worst(a):worst(rows())
  let index=rows().indexOf(target)
  go(index,1);training=target;flip=!!target.side;board()
  $('content').innerHTML='<h2>Find the best move</h2><p>'+sideName(target.side)+' to play · move '+target.num+'</p><p>Play on the board or enter your answer below.</p><form id="try" class="row"><input autocomplete="off" id="guess" placeholder="Enter notation, e.g. Nf3"><button class="primary">Check</button></form><button id="giveHint">Get a hint</button><p id="hint"></p><button id="reveal">Show review</button>'
- $('giveHint').onclick=()=>$('hint').textContent=target.hint
+ let count=0
+ $('giveHint').onclick=()=>{
+  $('hint').textContent=count?target.clue:target.hint
+  $('giveHint').textContent=count?'Hints shown':'Another hint'
+  $('giveHint').disabled=!!count;count++
+ }
  $('reveal').onclick=()=>go(index+1,1)
  $('try').onsubmit=e=>{
  e.preventDefault()
  const clean=s=>s.trim().replace(/[+#]/g,'').replaceAll('0','O')
- if(clean($('guess').value)==clean(target.best))checkTry(true)
+ if(clean($('guess').value)==clean(target.best)||clean($('guess').value)==target.solution)checkTry(true)
  else $('hint').textContent=target.hint
  }
 }
@@ -700,9 +928,9 @@ function render(){
  selected='';board()
  $('tabs').innerHTML=['Overview','Moves','Stats','AI'].map((x,i)=>'<button class="'+(tab==i?'on':'')+'" onclick="go(at,'+i+')">'+x+'</button>').join('')
  if(!game){$('content').innerHTML='<h1>No game imported</h1><p>Paste moves, upload a PGN or select a saved game to begin.</p><button class="primary" onclick="openImport()">New game</button>';return}
- $('content').innerHTML=busy||branch.length?variationView():[overview,moves,stats,coach][tab]()
+ $('content').innerHTML=preview?lineView():busy||branch.length?variationView():[overview,moves,stats,coach][tab]()
  let el=document.querySelector('.selected');if(el)el.parentNode.parentNode.scrollTop=el.parentNode.offsetTop-el.parentNode.parentNode.offsetTop-80
- if(tab!=1)$('content').scrollTop=0
+ $('content').scrollTop=0
 }
 function openImport(){stop();board();$('speed').value='';$('variant').value='';$('position').value='';$('positionBox').hidden=true;$('importer').showModal()}
 function closeImport(){$('importer').close()}
@@ -711,21 +939,73 @@ async function request(path,body){
  let res=await fetch(path,body?{method:'POST',headers:{'X-Knightnote':'1'},body:JSON.stringify(body)}:{})
  let obj=await res.json();if(obj.error)throw Error(obj.error);return obj
 }
-async function analyze(){
+let jobTimer,waiting=false,jobRunning=false
+async function doAnalysis(payload){
  $('err').textContent=''
- try{await request('/analyze',{raw:$('pgn').value,speed:$('speed').value,variant:$('variant').value,position:$('position').value,n:+$('depth').value});poll()}catch(e){$('err').textContent=e.message}
+ try{
+  $('run').disabled=true
+  await request('/analyze',payload)
+  waiting=true
+  await poll()
+ }catch(e){$('run').disabled=false;$('err').textContent=e.message}
+}
+async function analyze(){
+ return doAnalysis({raw:$('pgn').value,speed:$('speed').value,variant:$('variant').value,position:$('position').value,n:+$('depth').value})
+}
+function jobButton(){openImport();poll()}
+function rerun(){
+ openImport()
+ $('pgn').value=game.raw
+}
+function showJob(info){
+ let pending=!!info.busy||!!info.paused
+ jobRunning=pending
+ $('jobPanel').hidden=!pending;$('startPanel').hidden=pending
+ $('run').disabled=pending;$('run').hidden=pending
+ $('jobBtn').hidden=!pending
+ $('jobBtn').textContent=info.busy?'Analyzing…':'Resume review'
+ $('pauseJob').hidden=!info.busy;$('resumeJob').hidden=$('discardJob').hidden=!info.paused
+ $('jobTitle').textContent=(info.paused?'Paused · ':'')+(info.title||'Local analysis')
+ $('jobMeter').max=info.total||1;$('jobMeter').value=info.done||0
+ $('jobStatus').textContent=(info.stage||'Preparing')+' · '+(info.done||0)+' / '+(info.total||'…')+(info.nps?' · '+Math.round(info.nps/1000)+'k nodes/s':'')
 }
 async function poll(){
- try{let info=await request('/state')
- if(info.busy){$('run').disabled=true;$('run').textContent='Analyzing '+info.done+' / '+info.total+' half-moves…';setTimeout(poll,500);return}
- if(info.game){game=info.game;flip=!!perspective();go(0,0)}
- if(info.message)throw Error(info.message)
- closeImport()
- }catch(e){$('err').textContent=e.message;openImport()}
- $('run').disabled=false;$('run').textContent='Analyze game'
+ clearTimeout(jobTimer)
+ try{
+  let info=await request('/progress')
+  showJob(info)
+  if(info.busy){jobTimer=setTimeout(poll,450);return}
+  if(info.message){$('err').textContent=info.message;return}
+  if(info.paused)return
+  if(waiting){
+    waiting=false
+    let data=await request('/state')
+    if(data.game&&$('importer').open){game=data.game;flip=!!perspective();go(0,0);closeImport()}
+    else if(data.game){$('jobBtn').hidden=false;$('jobBtn').textContent='Review ready';$('jobBtn').onclick=async()=>{game=data.game;flip=!!perspective();go(0,0);$('jobBtn').hidden=true;$('jobBtn').onclick=jobButton}}
+  }
+ }catch(e){$('err').textContent=e.message;jobTimer=setTimeout(poll,1200)}
+}
+async function jobAction(action){
+ if(action=='discard'&&!confirm('Discard this unfinished analysis? Your completed reviews stay saved.'))return
+ clearTimeout(jobTimer)
+ try{
+  $('err').textContent=''
+  await request('/analyze',{action})
+  waiting=action!='discard'
+  await poll()
+ }catch(e){$('err').textContent=e.message}
+}
+async function benchmark(){
+ $('bench').disabled=true;$('benchResult').textContent='Testing two positions locally…'
+ try{
+  let r=await request('/benchmark',{})
+  let choice={6000:'Quick',30000:'Balanced',150000:'Deep'}[r.recommended]
+  $('benchResult').textContent=Math.round(r.nps/1000).toLocaleString()+'k nodes/s · '+choice+' recommended. Your setting has not changed.'
+ }catch(e){$('benchResult').textContent=e.message}
+ finally{$('bench').disabled=false}
 }
 async function init(){let d=await request('/init');pieces=d.pieces;$('logo').innerHTML=pieces.n;game=d.game;googleReady=d.googleReady;cfg=d.settings;updateGames();$('depth').value=cfg.depth||30000;if(game)flip=!!perspective();render();if(location.hash=='#settings'){window.history.replaceState(null,'','/');preferences(1);return}
- if(d.busy){openImport();poll()}}
+ if(d.busy||d.paused){waiting=!!d.busy;showJob(d);if(d.busy)poll()}}
 init()
 </script></html>"""
 
@@ -808,7 +1088,7 @@ def extra(b,m,top,lines):
         return detail,len(targets)>=2,len(pins),space,isolated,len(files)-len(set(files))
     played,fork,pins,space,isolated,doubled=features(m)
     return dict(detail=played,idea=features(top)[0],fork=fork,pins=pins,space=space,isolated=isolated,doubled=doubled,
-        forced=b.legal_moves.count()==1,second=b.san(lines[1][1][0]) if len(lines)>1 else '',gap=round(abs(prob(lines[0][0])-prob(lines[-1][0])),1))
+        forced=b.legal_moves.count()==1,second=b.san(lines[1][1][0]) if len(lines)>1 else '',gap=round(abs(prob(lines[0][0])-prob(lines[min(1,len(lines)-1)][0])),1))
 
 def factors(san,side,p,q,ply,prev,secs,base):
     loss=max(0,(p-q)*(1-2*side))
@@ -858,110 +1138,310 @@ def move_prediction(r,prior,duration,group,local):
     estimate=sum(x*y for x,y in zip(f,weights[int(clock)],strict=True))
     r.update(elo=25*round(estimate/25),risk=round(100*risk,1),clockModel=clock)
 
-def explain_position(b,m,best,r):
-    """Derive advice from legal moves on a copy. Only immediate moves become arrows."""
-    if best==m:return
-    side=b.turn
-    who='Black' if side else 'White'
-    def value(pos):
-        return sum(VALUES[x.piece_type]*(1 if x.color==side else -1) for x in pos.piece_map().values())
-    def captured(pos,x):
-        if pos.is_en_passant(x):return 'pawn'
-        return chess.piece_name(pos.piece_type_at(x.to_square)) if pos.is_capture(x) else ''
-    def track(pos,colour):
-        return {s for s in chess.scan_forward(pos.occupied_co[colour]) if pos.piece_type_at(s)!=6 and pos.is_attacked_by(not colour,s) and not pos.is_attacked_by(colour,s)}
-    def king_risk(pos):
-        return sum(pos.is_attacked_by(not side,t) for t in pos.attacks(pos.king(side)))
-    def pawn_weakness(pos):
-        files=[chess.square_file(s) for s in pos.pieces(chess.PAWN,side)]
-        return len(files)-len(set(files)),sum(f-1 not in files and f+1 not in files for f in files)
-    bestpos=b.copy(stack=False)
-    target=captured(b,best)
-    bestpos.push(best)
+# The coach uses the legal position and replayed engine continuations.
+# Store square names in the evidence, never infer a tactic from a SAN suffix.
+sq=chess.square_name
+def piece(b,s):
+    return chess.piece_name(b.piece_type_at(s))+' on '+sq(s)
+
+def line_moves(b,line):
     pos=b.copy(stack=False)
-    pos.push(m)
-    r['ghost']=b.piece_at(best.from_square).symbol() if not pos.piece_at(best.from_square) else ''
-    r['red']=[]
-    if bestpos.is_checkmate():
-        r.update(label='Miss',warning=r['best']+' was checkmate. The king has no safe escape, and the check cannot be blocked or answered by a capture.')
-        return
-    if r.get('warning') and r['label']=='Miss':
-        r['reason']=r['best']+' starts the mating sequence.'
-        return
-    if r['label'] in ('Excellent','Good','Book','Tricky'):return
-    reply=pos.copy(stack=False)
-    pv=[]
-    for token in r.get('reply','').split():
-        san=re.sub(r'^\d+\.+','',token)
-        if not san:continue
-        try:x=reply.parse_san(san)
+    out=[]
+    tokens=line if isinstance(line,list) else re.sub(r'\d+\.+',' ',line).split()
+    for token in tokens[:16]:
+        try:x=pos.parse_uci(token) if isinstance(line,list) else pos.parse_san(token)
         except ValueError:break
-        pv.append(x);reply.push(x)
-    if not pv:return
-    x=pv[0];san=pos.san(x);victim=captured(pos,x)
-    square=chess.square_name(x.to_square)
-    after=pos.copy(stack=False);after.push(x)
-    loss=value(b)-value(reply)
-    targets=[s for s in after.attacks(x.to_square) if after.color_at(s)==side and after.piece_type_at(s)!=1]
-    targets.sort(key=lambda s:VALUES[after.piece_type_at(s)],reverse=True)
-    check=pos.gives_check(x)
-    if after.is_checkmate():
-        reason=who+' can play '+san+' immediately. There is no legal reply to the check.'
-    elif r.get('warning') and r['label'] in ('Mistake','Blunder'):
-        reason=who+' starts the forced mating line with '+san+'.'
-    elif victim:
-        reason=who+' can play '+san+' to take the '+victim+' on '+square+(' with check.' if check else '.')
-        if not pos.is_en_passant(x) and not any(z.to_square==x.to_square and after.is_capture(z) for z in after.legal_moves):
-            reason+=' There is no immediate legal recapture.'
-        elif loss>0:reason+=' In the line below, the exchange costs '+str(loss)+' material point'+('s' if loss!=1 else '')+'.'
-    elif len(targets)>=2:
-        reason=who+' can play '+san+', attacking both the '+chess.piece_name(after.piece_type_at(targets[0]))+' and the '+chess.piece_name(after.piece_type_at(targets[1]))+'.'
-    elif check:
-        reason=who+' gains time with '+san+'. You must deal with the check first.'
-    elif x.promotion:
-        reason=who+' can promote with '+san+'.'
-    elif targets and targets[0] in track(after,side):
-        t=targets[0]
-        reason=who+' can play '+san+' to attack the undefended '+chess.piece_name(after.piece_type_at(t))+' on '+chess.square_name(t)+'.'
-    else:reason=''
-    # A line piece may create a discovered check without giving check immediately.
-    if not reason and after.piece_type_at(x.to_square) in (3,4,5):
-        king=after.king(side)
-        between=chess.between(x.to_square,king)&after.occupied
-        if chess.popcount(between)==1 and between&after.occupied_co[not side]:
-            screen=chess.msb(between)
-            probe=after.copy(stack=False)
-            probe.remove_piece_at(screen)
-            if king in probe.attacks(x.to_square):
-                reason=(who+' can play '+san+' to line up the '+chess.piece_name(after.piece_type_at(x.to_square))+
-                    ' with your king. Moving the '+chess.piece_name(after.piece_type_at(screen))+' off '+chess.square_name(screen)+' can give discovered check.')
-    if reason:
-        r['red']=[x.uci()]
-        if victim and not pos.is_en_passant(x) and not after.is_checkmate():
-            for z in pos.legal_moves:
-                if z.to_square!=x.to_square or z.from_square==x.from_square:continue
-                if any(u[:2]==z.uci()[:2] for u in r['red']):continue
-                test=pos.copy(stack=False);test.push(z)
-                if not any(w.to_square==x.to_square and test.is_capture(w) for w in test.legal_moves):r['red'].append(z.uci())
-    if target and not victim:reason+=' '+r['best']+' would have captured the '+target+' on '+chess.square_name(best.to_square)+'.'
-    elif not reason:
-        exposed=track(pos,side)-track(bestpos,side)
-        if exposed:
-            t=max(exposed,key=lambda s:VALUES[pos.piece_type_at(s)])
-            reason='The '+chess.piece_name(pos.piece_type_at(t))+' on '+chess.square_name(t)+' is attacked and undefended. '+r['best']+' avoids that exposure.'
-        elif king_risk(pos)>king_risk(bestpos):
-            reason=who+' controls '+str(king_risk(pos))+' squares around your king. After '+r['best']+', that number is '+str(king_risk(bestpos))+'.'
-        elif pawn_weakness(pos)[0]>pawn_weakness(bestpos)[0]:reason='Compared with '+r['best']+', this leaves more doubled pawns.'
-        elif pawn_weakness(pos)[1]>pawn_weakness(bestpos)[1]:reason='Compared with '+r['best']+', this leaves more isolated pawns.'
-        elif loss>0:reason=who+' can start with '+san+'. In the continuation below, your material balance falls by '+str(loss)+' point'+('s' if loss!=1 else '')+'.'
-        elif bestpos.is_check():reason=r['best']+' gives check, forcing a response. Instead '+who+' can play '+san+'.'
-        else:reason=who+' can answer with '+san+'. Compare the resulting position with the line starting '+r['best']+'.'
-    if x in bestpos.legal_moves and not b.chess960:
-        better=bestpos.copy(stack=False);better.push(x)
-        castles=[z for z in better.legal_moves if better.is_castling(z) and z not in after.legal_moves]
-        if castles:
-            reason+=' After '+r['best']+' and '+bestpos.san(x)+', you could still castle '+('kingside' if better.is_kingside_castling(castles[0]) else 'queenside')+'.'
-    r['reason']=reason.strip()
+        if not x or x not in pos.legal_moves:break
+        out.append(x)
+        pos.push(x)
+    return out
+
+def move_frames(b,seq):
+    c=b.copy()
+    steps=[]
+    for x in seq:
+        if c.is_game_over() or x not in c.legal_moves:break
+        san=c.san(x)
+        c.push(x)
+        steps.append([x.uci(),san,c.board_fen()])
+    return steps
+
+def defendable(b,s):
+    return any(b.generate_legal_captures(to_mask=chess.BB_SQUARES[s]))
+
+def hard_targets(b,origin):
+    side=b.color_at(origin)
+    if side is None:return []
+    mask=b.attacks_mask(origin)&b.occupied_co[not side]&~b.pawns
+    if b.is_pinned(side,origin):mask&=b.pin_mask(side,origin)
+    return sorted(chess.scan_forward(mask),key=lambda t:(-VALUES[b.piece_type_at(t)],t))
+
+def tactic_rays(b,pv,c):
+    # Confirm a pin, skewer or hidden line of attack using its actual geometry.
+    m=pv[0];side=b.turn;enemy=not side
+    king=c.king(enemy)
+    for a in chess.scan_forward(c.occupied_co[side]&(c.queens|c.rooks|c.bishops)):
+        new=a==m.to_square or b.piece_at(a)!=c.piece_at(a)
+        if a!=m.to_square and a in c.checkers() and not b.is_castling(m):
+            return ('Discovered check',sq(m.from_square)+' is now clear. The '+piece(c,a)+' gives check from behind the moving '+chess.piece_name(b.piece_type_at(m.from_square))+'.',
+                    'Which of your long-range pieces is blocked by a teammate?','Look for a move that opens a line to the king while creating another threat.')
+        for screen in chess.scan_forward(c.attacks_mask(a)&c.occupied):
+            ray=chess.ray(a,screen)&c.occupied_co[enemy]&~c.pawns
+            for rear in chess.scan_forward(ray):
+                if chess.between(a,rear)&c.occupied!=chess.BB_SQUARES[screen]:continue
+                if not new and b.piece_at(screen)==c.piece_at(screen) and screen in b.attacks(a) and (chess.between(a,rear)&b.occupied)==chess.BB_SQUARES[screen]:continue
+                if c.color_at(screen)==side:
+                    if rear!=king:continue
+                    # A possible discovered check must have a legal witness.
+                    d=c.copy(stack=False)
+                    if d.is_check():continue
+                    d.push(chess.Move.null())
+                    for y in d.generate_legal_moves(from_mask=chess.BB_SQUARES[screen]):
+                        e=played_position(d,y)
+                        if a in e.checkers():
+                            return ('Discovered threat','The '+piece(c,a)+' lines up with the king on '+sq(king)+'. Moving the '+piece(c,screen)+' can uncover check.',
+                                    'Trace the lines to the opposing king. Which one has just a single piece in the way?',
+                                    'Look for a way to put another attacker behind that piece.')
+                elif rear==king and c.is_pinned(enemy,screen):
+                    return ('Pin','The '+piece(c,a)+' pins the '+piece(c,screen)+' to the king on '+sq(king)+'. It cannot leave that line.',
+                            'Which enemy piece is standing in front of its king?','Attack along that line. The defender cannot step away and expose its king.')
+                elif len(pv)>=3 and pv[1].from_square==screen and pv[2].from_square==a and pv[2].to_square==rear:
+                    if VALUES[c.piece_type_at(screen)]>VALUES[c.piece_type_at(rear)]:
+                        return ('Skewer','The '+piece(c,a)+' attacks the '+piece(c,screen)+'. When it moves, the '+piece(c,rear)+' is next in line.',
+                                'Look for two targets on the same line. Which is worth more?','Attack the more valuable target first and see what it leaves behind.')
+    return None
+
+def overload(b,pv):
+    if len(pv)<3:return None
+    m,x,y=pv[:3]
+    if not b.is_capture(m) or x.to_square!=m.to_square or y.to_square==m.to_square:return None
+    v=y.to_square
+    if b.color_at(v)!= (not b.turn) or v not in b.attacks(x.from_square):return None
+    c=played_position(b,m);d=played_position(c,x)
+    if not d.is_capture(y) or d.is_en_passant(y):return None
+    e=played_position(d,y)
+    if defendable(e,v) or material(e,b.turn)<=material(b,b.turn):return None
+    # Verify that the original defender could actually recapture on the
+    # second square before the deflection. A pinned defender does not count.
+    if y not in b.legal_moves or chess.Move(x.from_square,v) not in played_position(b,y).legal_moves:return None
+    return ('Overloaded defender','The '+piece(b,x.from_square)+' guards both '+sq(m.to_square)+' and '+sq(v)+'. After '+c.san(x)+', '+d.san(y)+' takes the '+piece(d,v)+' with no immediate recapture.',
+            'Find a defender doing two jobs. Can it keep both targets safe?','Try drawing the defender away with a trade before you take the second target.')
+
+def quiet_idea(b,m,c,phase):
+    side=b.turn
+    a,t=m.from_square,m.to_square
+    p=b.piece_type_at(a)
+    name=chess.piece_name(p)
+    home=0 if side else 7
+    center={chess.D4,chess.E4,chess.D5,chess.E5}
+    gains=sorted((set(c.attacks(t))-set(b.attacks(a)))&center)
+    core=' and '.join(map(sq,gains[:2]))
+    for s in chess.scan_forward(b.occupied_co[side]&~b.kings&~b.pawns):
+        if not b.is_attacked_by(not side,s):continue
+        if s==a:
+            if not c.is_attacked_by(not side,t):
+                return ('Escape','The '+piece(b,s)+' was under attack. On '+sq(t)+' it is out of reach of the opposing pieces.',
+                        'Check the safety of your most valuable pieces before attacking.','Find a safe square that keeps the piece active.')
+        elif t in c.attackers(side,s) and a not in b.attackers(side,s) and not c.is_pinned(side,t):
+            return ('Reinforcement','The '+piece(c,t)+' adds a defender to the attacked '+piece(c,s)+'.',
+                    'Which of your pieces is under pressure?','Can you defend it and improve the position of a second piece at the same time?')
+    if p in (2,3) and chess.square_rank(a)==home and chess.square_rank(t)!=home and phase!='Endgame':
+        return ('Development','The '+name+' joins the game from '+sq(a)+(' and puts pressure on '+core if core else ', freeing a square on the back rank')+'.',
+                'Compare the pieces still on your back rank. Which could play a bigger role?','Try to develop with a purpose, ideally influencing the center or clearing a path to castle.')
+    if p==1:
+        direction=1 if side else -1
+        ahead=[s for s in c.pieces(1,not side) if abs(chess.square_file(s)-chess.square_file(t))<=1 and direction*(chess.square_rank(s)-chess.square_rank(t))>0]
+        if not ahead and (phase=='Endgame' or chess.square_rank(t) in (5,6) and side or chess.square_rank(t) in (1,2) and not side):
+            step=7-chess.square_rank(t) if side else chess.square_rank(t)
+            return ('Passed pawn','No enemy pawn is ahead on this file or its neighbors. The pawn on '+sq(t)+' is '+str(step)+' rank'+('s' if step!=1 else '')+' from promotion.',
+                    'Which pawn has no opposing pawn ahead on its file or the neighboring files?','Count how far that pawn and the opposing king must travel.')
+        breaks=[s for s in c.attacks(t) if c.piece_type_at(s)==1 and c.color_at(s)!=side]
+        if breaks:
+            return ('Pawn break','The pawn on '+sq(t)+' challenges the pawn on '+sq(breaks[0])+'. Check which files would open if they trade.',
+                    'Find the point where your pawn chains can make contact.','Consider a pawn break and the open lines it could give your pieces.')
+        freed=[s for s in b.pieces(3,side) if a in b.attacks(s) and len(c.attacks(s))>len(b.attacks(s))]
+        if t in center or freed:
+            text=('The pawn claims '+sq(t)+' in the center' if t in center else 'Vacating '+sq(a))
+            if freed:text+=(' and opens' if t in center else ' opens')+' a diagonal for the '+piece(b,freed[0])
+            elif core:text+=' and controls '+core
+            return ('Central space' if t in center else 'Open diagonal',text+'.',
+                    'Which pawn move would give a piece behind it more room?','Check how the pawn changes control of central squares and the diagonals behind it.')
+    if p==4:
+        file=chess.BB_FILES[chess.square_file(t)]
+        if not file&c.pawns&c.occupied_co[side]:
+            f=chess.FILE_NAMES[chess.square_file(t)]
+            return ('Rook activity','The rook uses the '+('half-open' if file&c.pawns else 'open')+' '+f+'-file. There is no friendly pawn in its way.',
+                    'Find a file where your own pawns will not block a heavy piece.','Look along that file for an entry square or a target.')
+    if p==6 and phase=='Endgame':
+        closer=min(chess.square_distance(t,s) for s in center)<min(chess.square_distance(a,s) for s in center)
+        return ('Active king' if closer else 'King placement','The king moves closer to the center.' if closer else 'From '+sq(t)+' the king covers '+str(len(c.attacks(t)))+' adjacent squares. Check which pawns it can reach next.',
+                'Compare the two kings. Which one can get to the critical pawns first?','Count king moves to each target, including the squares the opponent controls.')
+    if gains:
+        return ('Central control','From '+sq(t)+', the '+name+' controls '+core+'. It could not cover '+('those squares' if len(gains)>1 else 'that square')+' from '+sq(a)+'.',
+                'Compare control of the four central squares.','Which piece can influence the center from a better square?')
+    added=sorted(set(c.attacks(t))-set(b.attacks(a)),key=lambda s:(chess.square_distance(s,c.king(not side)),s))
+    if added:
+        return ('Piece activity','From '+sq(t)+', the '+name+' reaches '+(' and '.join(sq(x) for x in added[:2]))+'. Compare that with its reach from '+sq(a)+'.',
+                'Which piece has the least useful squares in its current position?','Look for a new route toward the opponent’s side of the board.')
+    return ('Repositioning','Trace the '+name+'’s route from '+sq(a)+' to '+sq(t)+'. What can the other side do on the next turn?',
+            'Look at what the opponent could do if you passed.','Try to improve a piece while keeping the opponent’s threats covered.')
+
+def idea_for(b,pv,phase):
+    m=pv[0];c=played_position(b,m)
+    t=m.to_square
+    if c.is_checkmate():
+        king=c.king(c.turn)
+        blocked=[sq(s) for s in c.attacks(king) if c.color_at(s)==c.turn]
+        attacker=next(iter(c.checkers()))
+        detail='The '+piece(c,attacker)+' checks the king on '+sq(king)+'. '
+        if len(blocked)>=2:detail+='Its own pieces block '+', '.join(blocked[:3])+', and there is no legal way to answer the check.'
+        else:detail+='There is no safe king move, capture or block.'
+        return ('Checkmate',detail,'Count the opposing king’s escape squares. Which ones are occupied by its own pieces?','Try every check. For each one, look for a capture, a block or a safe king move.')
+    if c.is_stalemate():
+        return ('Stalemate','The king is safe, but the opponent has no legal move. That ends the game in a draw.',
+                'Count legal replies as well as checks.','Could one side run out of moves without being in check?')
+    if b.is_castling(m):
+        return ('Castling','The king and rook move together. The king finishes on '+sq(c.king(b.turn))+' and the rook on '+('f' if b.is_kingside_castling(m) else 'd')+('1' if b.turn else '8')+'.',
+                'Compare king safety with the activity of your corner pieces.','Can you deal with both in a single turn?')
+    if m.promotion:
+        return ('Promotion','The pawn becomes a '+chess.piece_name(m.promotion)+' on '+sq(t)+(' with check.' if c.is_check() else '.'),
+                'Count how many moves your most advanced pawn needs.','Check every promotion choice, including checks and possible stalemates.')
+    overload_idea=overload(b,pv)
+    if overload_idea:return overload_idea
+    targets=hard_targets(c,t)
+    if len(targets)>=2 and b.piece_type_at(m.from_square)!=6:
+        first,second=targets[:2]
+        follow=''
+        if len(pv)>=3 and pv[2].from_square==t and pv[2].to_square in targets:
+            d=played_position(c,pv[1])
+            if d.is_capture(pv[2]):follow=' After '+c.san(pv[1])+', '+d.san(pv[2])+' takes the '+piece(d,pv[2].to_square)+'.'
+        return ('Fork','The '+piece(c,t)+' attacks the '+piece(c,first)+' and the '+piece(c,second)+' at once.'+follow,
+                'Which two valuable targets could be attacked together?','Look for a double attack. Check whether one threat forces an immediate response.')
+    ray=tactic_rays(b,pv,c)
+    if ray:return ray
+    if b.is_en_passant(m):
+        return ('En passant','The pawn captures on '+sq(t)+' and removes the pawn from '+sq(t+(-8 if b.turn else 8))+'. This chance lasts for just one move.',
+                'Review the last pawn move. Did it pass an attacked square?','There is a special capture available for just one turn.')
+    if b.is_capture(m):
+        victim=piece(b,t)
+        takes=sorted(c.generate_legal_captures(to_mask=chess.BB_SQUARES[t]),key=lambda x:VALUES[c.piece_type_at(x.from_square)])
+        if not takes:
+            return ('Capture with check' if c.is_check() else 'Undefended capture','The '+victim+' falls'+(' with check' if c.is_check() else '')+'. There is no immediate legal recapture on '+sq(t)+'.',
+                    'Look for an attacked target. Check whether its defenders can actually move.','After each capture, count the legal recaptures. Watch for pinned defenders.')
+        if len(pv)>1 and pv[1] in takes:
+            d=played_position(c,pv[1])
+            delta=material(d,b.turn)-material(b,b.turn)
+            detail='After '+c.san(pv[1])+', '
+            if len(pv)>2 and pv[2].to_square==t and d.is_capture(pv[2]):
+                detail+=d.san(pv[2])+' takes back on '+sq(t)+'. Count the whole exchange before deciding.'
+            elif delta>0:detail+='the trade on '+sq(t)+' gains '+str(delta)+' point'+('s' if delta!=1 else '')+' of material so far.'
+            elif delta<0:detail+='the material balance is worse for '+('White' if b.turn else 'Black')+'. Look for compensation in the continuation.'
+            else:detail+='the exchange on '+sq(t)+' is even in material. Look at which pieces are left active.'
+            return ('Exchange',detail,'Work through the forcing trades. Who gets the last capture?','Count the value of the pieces that leave the board, then compare what remains.')
+        return ('Capture','Taking the '+victim+(' also gives check.' if c.is_check() else ' invites '+c.san(takes[0])+'.')+(' The continuation instead starts with '+c.san(pv[1])+'.' if not c.is_check() and len(pv)>1 else ''),
+                'Which captures change the material balance?','Before assuming a recapture, check the opponent’s forcing replies.')
+    if c.is_check():
+        replies=list(c.legal_moves)
+        return ('Forcing check','The king on '+sq(c.king(c.turn))+(' has just one legal answer, '+c.san(replies[0])+'.' if len(replies)==1 else ' is in check. There are '+str(len(replies))+' legal replies.'+(' The line continues with '+c.san(pv[1])+'.' if len(pv)>1 else '')),
+                'What forcing moves would limit the opponent’s choices?','Compare checks by counting the legal replies to each one.')
+    if targets:
+        return ('Attack','The '+piece(c,t)+' attacks the '+piece(c,targets[0])+'.'+(' In the line, it moves away with '+c.san(pv[1])+'.' if len(pv)>1 and pv[1].from_square==targets[0] else ''),
+                'Look for a target more valuable than your attacking piece.','Can you improve a piece while attacking something your opponent wants to keep?')
+    return quiet_idea(b,m,c,phase)
+
+def castle_contrast(b,m,best,reply):
+    if not reply or b.is_castling(m) or b.is_castling(best):return ''
+    c=played_position(b,m);d=played_position(b,best)
+    if reply[0] not in d.legal_moves:return ''
+    actual=played_position(c,reply[0]);better=played_position(d,reply[0])
+    for castle in better.generate_castling_moves():
+        if castle in actual.legal_moves:continue
+        text='After '+b.san(best)+' and '+d.san(reply[0])+', '+('White' if b.turn else 'Black')+' can play '+better.san(castle)+'.'
+        if not b.chess960 and b.piece_at(best.from_square)==actual.piece_at(best.from_square):
+            path=chess.between(b.king(b.turn),chess.square(7 if better.is_kingside_castling(castle) else 0,0 if b.turn else 7))
+            if path&chess.BB_SQUARES[best.from_square]:
+                text='The '+piece(actual,best.from_square)+' still blocks castling. '+text
+        return text
+    return ''
+
+def coach_position(b,m,best,r):
+    c=played_position(b,m)
+    choices=r.get('candidates',[])
+    pv=line_moves(b,choices[0][1] if choices else r.get('line',''))
+    if not pv or pv[0]!=best:pv=[best]
+    reply=line_moves(c,r.get('response',r.get('reply','')))
+    plans=[]
+    def add(title,start,seq,cp,mate):
+        steps=move_frames(start,seq)
+        if steps:plans.append(dict(title=title,steps=steps,cp=cp,mate=mate))
+    add('Best',b,pv,r['before'],r.get('beforeMate'))
+    if best!=m:add('Played',b,[m]+reply,r['cp'],r.get('mate'))
+    for cp,tokens,mate in choices[1:]:
+        seq=line_moves(b,tokens)
+        if seq and seq[0] not in (m,best):add('Alternative',b,seq,cp,mate)
+    r.update(plans=plans,red=[],ghost=b.piece_at(best.from_square).symbol() if not c.piece_at(best.from_square) else '')
+    name='White' if b.turn else 'Black'
+    other='Black' if b.turn else 'White'
+    theme,idea,hint,clue=idea_for(b,pv,r['phase'])
+    better=played_position(b,best)
+    tactical={'Pin','Fork','Discovered check','Discovered threat','Skewer','Overloaded defender','Checkmate','Promotion','Undefended capture','Capture with check','Forcing check','Exchange','En passant'}
+    why=''
+    detail=''
+    primary=theme
+    if m==best:
+        why=idea
+        if r['forced']:detail='This is the only legal move.'
+        elif r['label']=='Great' and r.get('second'):detail='The next choice, '+r['second']+', gives up about '+str(round(r['gap']))+' points of winning chances.'
+        elif r['label']=='Brilliant':detail='The '+piece(c,m.to_square)+' can be taken. Stockfish still prefers the offer after a deeper search.'
+        elif r['label']=='Book':detail='This is part of a known opening line.'
+    elif better.is_checkmate() and not c.is_checkmate():
+        r['label']='Miss'
+        primary='Missed mate'
+        why=r['best']+' was checkmate. '+idea
+        detail='Before playing a move that looks good, check whether a forcing move ends the game.'
+    elif c.is_checkmate():primary,why,_,_=idea_for(b,[m],r['phase'])
+    elif c.is_game_over():
+        primary,why,_,_=idea_for(b,[m],r['phase'])
+        if not c.is_stalemate():why='This ends the game in a draw by '+c.outcome().termination.name.lower().replace('_',' ')+'.'
+        detail=r['best']+' was another option. '+idea
+    elif r['label']=='Book':
+        primary,why,_,_=idea_for(b,[m]+reply,r['phase'])
+        detail='This is part of a known opening line.'
+    else:
+        sign=1 if b.turn else -1
+        alt=castle_contrast(b,m,best,reply)
+        show_reply=False
+        reply_topic=''
+        if reply:
+            x=reply[0]
+            reply_topic,reason,_,_=idea_for(c,reply,r['phase'])
+            san=c.san(x)
+            if r['cp']*sign < -90000 and r['before']*sign>=-90000:
+                primary='Mate threat'
+                why=(other+' can finish with '+san+'. ' if played_position(c,x).is_checkmate() else other+' can force mate starting with '+san+'. ')+reason
+                show_reply=True
+            elif r['before']*sign>90000 and r['cp']*sign<=90000:
+                primary='Missed mate'
+                why=r['best']+' starts a forced mate'+(' in '+str(abs(r['beforeMate'])) if r.get('beforeMate') else '')+'. '+idea
+                detail='After '+r['san']+', '+other+' can reply '+san+'.'
+            elif r['loss']>=5 or r['label'] in ('Blunder','Miss','Mistake'):
+                if reply_topic in tactical or reply_topic=='Attack' or alt or c.is_capture(x):
+                    primary=reply_topic
+                    why=other+' can play '+san+'. '+reason
+                    show_reply=True
+                else:
+                    primary=theme
+                    why=other+' can answer with '+san+'. '+reason
+            if show_reply:r['red']=[x.uci()]
+        if not why:
+            primary,why,_,_=idea_for(b,[m]+reply,r['phase'])
+        if not detail:
+            if alt:detail=alt
+            elif idea!=why:detail=('Another option is ' if r['loss']<2 else 'Try ')+r['best']+'. '+idea
+    if r['forced']:hint='The king has just one legal way out.' if b.is_check() else 'There is only one legal move. Check each piece in turn.'
+    elif b.is_check():hint='Start with the check from '+', '.join(piece(b,t) for t in b.checkers())+'. Can you capture, block or move the king?'
+    r.update(theme=primary,bestTheme=theme,reason=why,lesson=detail,hint=hint,clue=clue)
+    if primary in tactical or theme in tactical:r['tactic']=not r['forced']
 
 def annotate(b,r,prior,tc,speed,local):
     m=b.parse_uci(r['uci'])
@@ -972,7 +1452,7 @@ def annotate(b,r,prior,tc,speed,local):
     q=prob(r['cp'])
     control=re.fullmatch(r'(\d+)(?:\+(\d+))?',tc)
     duration=seconds(tc) if speed==speed_name(tc) else SPEEDS.get(speed,0)
-    r['modelLoss']=max(0,(p-q)*(1-2*r['side']))
+    r['modelLoss']=r['loss'] if 'engine' in r else max(0,(p-q)*(1-2*r['side']))
     r.update(solution=best.uci(),elo=None,forced=forced,fen=b.fen(),choices=[a.uci() for a in b.legal_moves] if not b.is_game_over() else [])
     # A saturated winning probability can hide a newly forced mate.
     sign=1 if side else -1
@@ -980,45 +1460,18 @@ def annotate(b,r,prior,tc,speed,local):
         r.update(label='Blunder' if r['loss']>=20 else 'Mistake',warning='This allows forced checkmate. Compare the best defense below.')
     elif m!=best and r['before']*sign>90000 and r['cp']*sign<=90000:
         r.update(label='Miss',warning='Stockfish found a forced mate before this move. Try to find the finishing sequence.')
-    explain_position(b,m,best,r)
     if not forced and r['label']!='Book' and r['phase']!='Opening' and len(prior)>=20 and 30<=duration<=86400:
         move_prediction(r,prior,duration,'Chess960' if b.chess960 else speed,local)
-    r['cpLoss']=min(1000,max(0,(r['before']-r['cp'])*(1 if side else -1))) if m!=best else 0
+    r['cpLoss']=min(1000,max(0,(r['before']-r.get('engine',{}).get('comparison',r['cp']))*(1 if side else -1))) if m!=best else 0
     r['critical']=not forced and r.get('gap',0)>=10
     r['tactic']=not forced and (r['critical'] or b.is_check() or b.gives_check(best) or b.gives_check(m) or
         (b.is_capture(best) and not (b.move_stack and b.peek().to_square==best.to_square)))
     r['recapture']=bool(b.move_stack and b.is_capture(m) and b.peek().to_square==m.to_square)
-    if b.is_check(): hint='Your king is in check. Compare escape squares, blocks and captures.'
-    elif b.gives_check(best): hint='Look for forcing moves. How many safe replies does their king have?'
-    elif b.is_capture(best): hint='Count attackers and defenders. Which exchange leaves you better off after the recapture?'
-    elif r['phase']=='Endgame': hint='Compare king activity and pawn races. Count how many moves each side needs to promote.'
-    elif r['phase']=='Opening': hint='Which pieces still need development? Look for a way to fight for the center without leaving your king exposed.'
-    else: hint='Imagine passing a turn. What would your opponent attack? Look for a way to meet that threat while improving your position.'
-    quiet=not b.gives_check(best) and not b.is_capture(best) and not b.is_check()
-    def exposed():
-        return {t for t in chess.scan_forward(b.occupied_co[side]) if b.piece_type_at(t)!=6 and b.is_attacked_by(not side,t) and not b.is_attacked_by(side,t)}
-    danger=exposed()
-    wing='queenside' if chess.square_file(best.to_square)<3 else 'kingside' if chess.square_file(best.to_square)>4 else 'center'
-    b.push(best)
-    targets=[t for t in b.attacks(best.to_square) if b.color_at(t)==b.turn and b.piece_type_at(t)!=1]
-    if quiet:
-        if danger-exposed():
-            hint='One of your undefended units is under attack. Can you save it or add a defender?'
-        elif targets:
-            hint='Look for a move that gains time by threatening an enemy '+chess.piece_name(b.piece_type_at(targets[0]))+'.'
-        elif b.piece_type_at(best.to_square)==6 and abs(best.to_square-best.from_square)==2:
-            hint='Compare king safety and rook activity before you launch an attack.'
-        elif r['phase']!='Endgame':
-            hint='Look at the '+wing+'. Which move gives you more room or controls a useful entry square?'
-    if b.is_checkmate(): hint='The enemy king has few escapes. Check every flight square before choosing a forcing move.'
-    elif len([t for t in b.attacks(best.to_square) if b.color_at(t)==b.turn and b.piece_type_at(t)!=1])>=2:
-        hint='Look for two valuable targets that can be attacked at the same time.'
-    b.pop()
+    coach_position(b,m,best,r)
     b.push(m)
     ring=b.attacks(b.king(side))
     r['pressure']=sum(b.is_attacked_by(not side,sq) for sq in ring)
     r['center']=sum(b.is_attacked_by(side,sq) for sq in [chess.D4,chess.E4,chess.D5,chess.E5])
-    r['hint']=hint
     r['afterFen']=b.fen()
     r['next']=[x.uci() for x in b.legal_moves] if not b.is_game_over() else []
     r['terminal']=b.result() if b.is_game_over() else None
@@ -1033,24 +1486,122 @@ def enrich(g):
     return g
 
 LAST=ROOT/'last.json'
-state=dict(busy=False,game=enrich(json.loads(LAST.read_text())) if LAST.exists() else None)
+PAUSE_FILE=ROOT/'review-in-progress.json'
+def pending_review():
+    if not PAUSE_FILE.exists():return None
+    try:
+        task=json.loads(PAUSE_FILE.read_text())
+        if task['version']==2 and task['budget'] in BUDGETS and isinstance(task['cache'],dict):return task
+    except (KeyError,ValueError,TypeError,OSError):pass
+    return None
+
+def restore_game():
+    try:return enrich(json.loads(LAST.read_text())) if LAST.exists() else None
+    except (KeyError,ValueError,TypeError,OSError,IndexError):return None
+
+def job_title(parsed):
+    return ' vs '.join(p['name'] for p in parsed[2]['players'])[:150]
+
+class AnalysisJob:
+    def __init__(self,parsed,n,pending=None):
+        self.event=threading.Event()
+        self.record=pending or dict(raw=parsed[2]['raw'],budget=n,title=job_title(parsed),version=2,cache={})
+        self.cache=self.record['cache']
+        self.last=0
+        self.started=time.monotonic()
+        self.total_nodes=sum(x['nodes'] for x in self.cache.values())
+    def check(self):
+        if self.event.is_set():raise Paused()
+    def checkpoint(self):
+        save(PAUSE_FILE,self.record)
+        self.last=time.monotonic()
+    def tick(self,stage,done,total):
+        self.record.update(stage=stage,done=done,total=total)
+        elapsed=time.monotonic()-self.started
+        info=dict(stage=stage,done=done,total=total,elapsed=int(elapsed))
+        if time.monotonic()-self.last>1.5 or done==total:
+            self.checkpoint()
+            nodes=sum(x['nodes'] for x in self.cache.values())
+            info.update(nodes=nodes,nps=int((nodes-self.total_nodes)/max(.1,elapsed)))
+        state.update(info)
+        self.check()
+
+def saved_progress():
+    task=pending_review()
+    return dict(paused=bool(task),**({k:task.get(k) for k in ('title','stage','done','total','budget')} if task else {}))
+
+state=dict(busy=False,game=restore_game(),**saved_progress())
 lock=threading.Lock()
-if state['game'] and not any(HISTORY.glob('*.json')): remember(state['game'])
+active=None
+if state['game'] and not any(HISTORY.glob('*.json')):remember(state['game'])
 pieces={p:chess.svg.piece(chess.Piece.from_symbol(p)) for p in 'kqrbnpKQRBNP'}
 
-def worker(parsed,n):
+def worker(parsed,n,job):
+    global active
+    status=dict(paused=True)
     try:
-        result=review(parsed,n,lambda i:state.update(done=i))
-        tmp=ROOT/'last.tmp'
-        tmp.write_text(json.dumps(result))
-        tmp.replace(LAST)
+        result=review(parsed,n,lambda i:None,job=job)
+        job.check()
+        enriched=enrich(dict(result,rows=[r.copy() for r in result['rows']]))
+        job.check()
         remember(result)
-        state.update(game=enrich(result))
-    except Exception as e: state.update(message=str(e))
-    finally: state.update(busy=False)
+        save(LAST,result)
+        PAUSE_FILE.unlink(missing_ok=True)
+        status.update(game=enriched,paused=False)
+    except Paused:pass
+    except Exception as e:status.update(message=str(e))
+    finally:
+        if status['paused']:
+            try:job.checkpoint()
+            except OSError:status.update(message='Could not write the checkpoint. Check available disk space.',paused=PAUSE_FILE.exists())
+        with lock:
+            active=None
+            state.update(busy=False,**status)
+
+def review_control(req):
+    global active
+    action=req.get('action','start')
+    with lock:
+        if action=='pause':
+            if active:active.event.set()
+            return {}
+        if state['busy']:raise ValueError('Another review is running.')
+        if action=='discard':
+            PAUSE_FILE.unlink(missing_ok=True)
+            state.update(paused=False,message='')
+            return {}
+        saved=pending_review()
+        if action=='resume':
+            if not saved:raise ValueError('There is no paused analysis.')
+            parsed=parse(saved['raw']);n=saved['budget']
+        elif action=='start':
+            if saved:raise ValueError('Resume or discard the paused review first.')
+            n=req['n']
+            if n not in BUDGETS:raise ValueError('Invalid search setting')
+            parsed=parse(import_options(req))
+        else:raise ValueError('Unknown analysis request.')
+        active=AnalysisJob(parsed,n,saved)
+        active.checkpoint()
+        state.update(busy=True,paused=False,title=job_title(parsed),budget=n,total=len(parsed[1])+1,done=0,
+                     stage='Starting Stockfish',message='',nodes=0,nps=0,elapsed=0)
+        threading.Thread(target=worker,args=(parsed,n,active),daemon=True).start()
+        return {}
+
+def benchmark():
+    if state['busy'] or not branch_slot.acquire(False):raise ValueError('Wait for the active search to finish first.')
+    try:
+        with chess.engine.SimpleEngine.popen_uci(str(ENGINE)) as engine:
+            b=chess.Board()
+            for m in 'e4 e5 Nf3 Nc6 Bc4 Bc5 c3 Nf6 d4 exd4 cxd4 Bb4+'.split():b.push_san(m)
+            analyse_position(engine,b,10000)
+            start=time.monotonic()
+            samples=[analyse_position(engine,c,150000) for c in (b,chess.Board())]
+            rate=int(sum(s['nodes'] for s in samples)/max(.001,time.monotonic()-start))
+            return dict(nps=rate,recommended=6000 if rate<280000 else 30000 if rate<1400000 else 150000)
+    finally:branch_slot.release()
 
 branch_slot=threading.BoundedSemaphore(1)
-def variation(req):
+def variation(req,inspect=False):
     b,moves,data=parse(req['raw'])
     index=req['at']
     line=req['line']
@@ -1072,7 +1623,8 @@ def variation(req):
     data['spent']=[None]
     if not branch_slot.acquire(False): raise ValueError('Still evaluating. Try again in a moment.')
     try:
-        r=review((b.copy(),[m],data),30000,lambda _:None,path,prior)['rows'][0]
+        budget=2000000 if inspect else 30000
+        r=review((b.copy(),[m],data),budget,lambda _:None,path,prior,inspect=inspect)['rows'][0]
         annotate(b,r,prior,data['tc'],data['speed'],local_candidate() if settings().get('model')=='local' else {})
         return r
     finally: branch_slot.release()
@@ -1320,6 +1872,9 @@ class Server(BaseHTTPRequestHandler):
             self.send_header('Location','/#settings')
             self.send_header('Referrer-Policy','no-referrer')
             self.end_headers()
+        elif self.path=='/favicon.ico':
+            self.send_response(204)
+            self.end_headers()
         elif self.path=='/': self.send(HTML)
         elif self.path=='/flags':self.send(context_flags())
         elif self.path=='/models':self.send(list(local_candidate()))
@@ -1328,7 +1883,8 @@ class Server(BaseHTTPRequestHandler):
             f=HISTORY/(self.path[6:]+'.json')
             self.send(enrich(json.loads(f.read_text())) if f.exists() else dict(error='Review unavailable'))
         elif self.path=='/init': self.send(dict(state,googleReady=GOOGLE.is_file(),settings=settings(),pieces=pieces))
-        elif self.path=='/state': self.send(state.copy())
+        elif self.path=='/state':self.send(state.copy())
+        elif self.path=='/progress':self.send({k:v for k,v in state.copy().items() if k!='game'})
         else: self.send_error(404)
     def do_POST(self):
         if not self.valid() or self.headers.get('X-Knightnote')!='1': return self.send_error(403)
@@ -1336,7 +1892,7 @@ class Server(BaseHTTPRequestHandler):
             self.send({})
             threading.Thread(target=self.server.shutdown).start()
             return
-        if self.path not in ('/analyze','/settings','/auth','/variation','/games','/rescore','/archive-action'): return self.send_error(404)
+        if self.path not in ('/analyze','/settings','/auth','/variation','/games','/rescore','/archive-action','/focus','/benchmark'): return self.send_error(404)
         try:
             size=int(self.headers['Content-Length'])
             if not 0<size<=(5000000 if self.path=='/archive-action' else 500000):
@@ -1350,7 +1906,9 @@ class Server(BaseHTTPRequestHandler):
                 return self.send(result)
             if self.path=='/archive-action':return self.send(archive_action(req))
             if self.path=='/games':return self.send(games_api(req))
-            if self.path=='/variation': return self.send(variation(req))
+            if self.path=='/variation':return self.send(variation(req))
+            if self.path=='/focus':return self.send(variation(req,True))
+            if self.path=='/benchmark':return self.send(benchmark())
             if self.path=='/auth': return self.send(dict(url=auth_start(req['provider'])))
             if self.path=='/settings':
                 with lock:
@@ -1364,14 +1922,7 @@ class Server(BaseHTTPRequestHandler):
                     if req.get('unlink') in ('google','lichess','chesscom'): cfg.pop(req['unlink'],None)
                     save(CONFIG,cfg)
                 return self.send(cfg)
-            n=req['n']
-            if n not in (6000,30000,150000): raise ValueError('Invalid search setting')
-            parsed=parse(import_options(req))
-            with lock:
-                if state['busy']: raise ValueError('Another review is running.')
-                state.update(busy=True,total=len(parsed[1]),done=0,message='')
-                threading.Thread(target=worker,args=(parsed,n),daemon=True).start()
-            self.send({})
+            self.send(review_control(req))
         except Exception as e: self.send(dict(error=str(e)),400)
 
 if __name__=='__main__':
