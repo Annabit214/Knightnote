@@ -114,7 +114,7 @@ def local_candidate():
         return good
     except (KeyError,TypeError,AttributeError,OSError,ValueError,OverflowError):return {}
 
-def parse(raw):
+def parse(raw,allow_start=False):
     raw = re.sub(r'\\(?=[.:\s])','',raw.strip().strip('"')).replace('\r','')
     raw = re.sub(r'(?m)^\s*(\[.*?\])\s*$',r'\1',raw)
     raw = re.sub(r'\]\s*\n(?!\[)',']\n\n',raw,count=1)
@@ -131,7 +131,7 @@ def parse(raw):
             raise ValueError('Unrecognized move: '+token[:40])
     stream=io.StringIO(raw)
     game=chess.pgn.read_game(stream)
-    if not game or not game.variations: raise ValueError('Enter a PGN or legal moves starting with 1. e4, for example.')
+    if not game or (not game.variations and not allow_start): raise ValueError('Enter a PGN or legal moves starting with 1. e4, for example.')
     if game.errors: raise ValueError(str(game.errors[0]).split(' in ')[0])
     if stream.read().strip(): raise ValueError('Import one game at a time. Keep the moves together.')
     b=game.board()
@@ -428,10 +428,26 @@ main:has(#stage[hidden]){display:block;max-width:470px;margin-top:12vh}main:has(
 .gameTools .moreGame{background:transparent;padding:3px;font-size:12px;width:auto}.gameRow .gameTools .moreGame{width:auto;grid-area:auto;padding:4px;color:#d7dfd8}.gameTools .row{gap:1px}.danger{color:#ff9b90}#due{margin:10px 0}#due .turn{text-align:left}#due small{display:block}
 @media(max-width:760px){.gameTools .row{flex-wrap:wrap;justify-content:center}.gameTools .row .push{margin:0}}
 .effect{font-size:12px;color:#e4dfa8}.planRow:has(button:nth-child(5)){flex-wrap:wrap}.planRow:has(button:nth-child(5)) .plan{min-width:22%}.planRow:has(button:nth-child(5)) button:first-child{min-width:100%;padding:4px 0}.note .green{font-weight:600}#stepCoach .note{min-height:92px}#stepCoach .muted{font-size:12px}
+#editor{width:min(96vw,880px);max-height:95vh;padding:22px}#editor>.row{margin-bottom:14px}.editorGrid{display:grid;grid-template-columns:minmax(270px,1.35fr) minmax(275px,1fr);gap:22px}.editorGrid section{min-width:0}
+#editBoard{display:grid;grid-template-columns:repeat(8,1fr);aspect-ratio:1;border-radius:10px;overflow:hidden;background:#ebedd9;container-type:inline-size}
+#editBoard .sq{cursor:pointer;touch-action:manipulation}#editBoard button.sq{background:transparent;border-radius:0;padding:0}#editBoard button.sq.dark{background:#82a176}#editBoard .sq small{font-size:2.7cqw}#editBoard .sq.chosen{background:#d6dd65}
+#palette{display:grid;grid-template-columns:repeat(6,1fr);gap:4px;margin-bottom:12px}#palette button{padding:5%;background:#464c49;min-width:0;min-height:34px}#palette button svg{width:96%;height:auto}#palette button.chosen{background:var(--lime);color:#182015}#palette button.txt{grid-column:span 3;padding:6px}
+#editor .row label{width:0;flex:1}#editor label,#editor details{font-size:13px}#editor input,#editor select{display:block;width:100%;padding:8px;margin:4px 0 7px}#editor p{font-size:13px;margin-bottom:8px}#editor #editFen{display:block;height:68px;margin:4px 0 7px;padding:7px;font:13px ui-monospace,monospace}#editor details{margin:3px 0 7px}#editor button{font-size:13px}.editActions button{flex:1;margin-top:10px}
+#editStatus{min-height:24px;font-size:13px;padding:4px 0;color:var(--lime)}#editStatus.bad{color:#ffab9f}#board .sq:focus-visible,#editBoard .sq:focus-visible{outline:4px solid #2555b3;outline-offset:-5px;z-index:6}button:focus-visible,select:focus-visible,input:focus-visible,textarea:focus-visible,summary:focus-visible{outline:2px solid var(--lime);outline-offset:2px}
+.srOnly{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}.positionView .plan{padding:10px}.positionView{display:grid;gap:14px}.positionView .note p{font-size:15px}
+@media(max-width:715px){.editorGrid{grid-template-columns:1fr;gap:12px;max-width:440px;margin:auto}#editor{padding:14px}#editBoard{max-width:min(92%,45vh);margin:auto}#palette{max-width:300px;margin:0 auto 12px}#editor h1{font-size:21px}.editActions button{padding:7px}#editor>.row{margin-bottom:8px}}
+#settings button.wide{position:static}#settings .provider a{display:block;margin:4px 0 10px}.skill,.labels button{min-height:24px}.mini{row-gap:0}
+#actionsBar{padding:5px 17px 12px}#actionsBar:empty{display:none}#actionsBar .actions{position:static;margin:0;padding:0}
+#content{min-height:0;scrollbar-width:thin}#content .graph[role=slider]:focus-visible{outline:2px solid var(--lime);outline-offset:2px}
+.moves button:focus-visible{outline-offset:-3px}button:focus-visible{position:relative;z-index:5}
+#board .sq small{font-size:2.2cqw;text-shadow:0 1px 1px #fff2}#board .sq:not(.dark) small,#editBoard .sq:not(.dark) small{color:#426036}#board .sq.dark small,#editBoard .sq.dark small{color:#fbfff4;text-shadow:0 1px 2px #143a1b}
+@media(max-width:560px){header>div{display:grid;grid-template-columns:1fr auto auto auto;gap:5px}.brand{grid-row:1;grid-column:1;padding-left:2px}header .logo,header .push{display:none}header .primary{grid-row:2;grid-column:1/-1}#jobBtn:not([hidden]){grid-row:3;grid-column:1/-1}header button{padding:8px}#stage .sq i{font-size:3.2cqw;width:4.8cqw;height:4.8cqw}.plan small{font-size:11px}.row{min-width:0}#pos{font-size:12px;min-width:64px}.person{font-size:13px}.avatar{width:28px;height:28px}.person small{font-size:11px}}
+@media(prefers-reduced-motion:reduce){#eval div{transition:none}}
 </style>
 <header><div><span class="logo" id="logo"></span><span class="brand">Knight<b>note</b></span><span class="push"></span><span class="engine">Stockfish 19 · Local</span><button id="jobBtn" hidden onclick="jobButton()">Analyzing…</button><button id="gamesBtn" hidden onclick="openGames()">Games</button><button onclick="library()">History</button><button onclick="preferences()">Settings</button><button class="primary" onclick="openImport()">＋ New game</button></div></header>
-<main><section><div class="person" id="topPlayer"></div><div id="stage"><div id="eval"></div><div id="board" aria-label="Chess position"></div></div><div class="person" id="bottomPlayer"></div><nav id="controls"></nav></section>
-<aside><div class="tabs" id="tabs"></div><div id="content"></div></aside></main>
+<main><section><div class="person" id="topPlayer"></div><div id="stage"><div id="eval"></div><div id="board" role="group" aria-describedby="boardInstructions" aria-label="Chess position"></div>
+<span class="srOnly" id="boardInstructions">Arrow keys move between squares. Enter or Space selects a piece or destination. Escape clears a selection.</span><span role="status" id="boardLive" class="srOnly"></span></div><div class="person" id="bottomPlayer"></div><nav id="controls"></nav></section>
+<aside><div class="tabs" id="tabs"></div><div id="content"></div><div id="actionsBar"></div></aside></main>
 <dialog id="games"><div class="row"><h1>Games</h1><small id="gCount"></small><button onclick="showProgress()">Progress</button><button onclick="botImport()">Import bot PGN</button><small id="botNotice"></small><button class="push" onclick="$('games').close()" aria-label="Close games">✕</button></div>
 <div class="tabs" id="gTabs"></div>
 <div class="row wrap filters"><input id="gSearch" placeholder="Player or opening" oninput="filterGames()"><select id="gVariant" aria-label="Variant" onchange="filterGames()"><option value="">All variants</option><option>Standard</option><option>Chess960</option><option>Other</option></select><select id="gSpeed" aria-label="Speed" onchange="filterGames()"><option value="">All speeds</option><option>Bullet</option><option>Blitz</option><option>Rapid</option><option>Classical</option><option>UltraBullet</option><option>Daily</option></select><select id="opponent" aria-label="Opponent" onchange="filterGames()"><option value="">All opponents</option><option value="bot">Bots</option><option value="other">Exclude bots</option></select><select id="gOutcome" aria-label="Result" onchange="filterGames()"><option value="">All results</option><option value="win">Wins</option><option value="loss">Losses</option><option value="draw">Draws</option></select><select id="gOrder" aria-label="Sort" onchange="filterGames()"><option value="new">Latest first</option><option value="old">Oldest first</option></select><button id="gRefresh" onclick="fetchGames({refresh:true})">↻ Refresh</button></div>
@@ -465,12 +481,35 @@ main:has(#stage[hidden]){display:block;max-width:470px;margin-top:12vh}main:has(
 <p><a target="_blank" rel="noreferrer" href="https://github.com/Annabit214/Knightnote/issues/new?title=Bug%3A%20&amp;body=What%20happened%3F%0A%0ASteps%20to%20reproduce%0A1.%20%0A%0AExpected%20result%0A%0AOperating%20system%20and%20browser%0A">Open bug report draft ↗</a></p>
 <p class="muted">Knightnote does not attach logs or game data. Review and submit the draft yourself.</p></div>
 <button class="wide primary" onclick="applySettings()">Save settings</button></dialog>
+<dialog id="editor" aria-labelledby="editTitle">
+<div class="row"><h1 id="editTitle">Set up a position</h1><button id="cancelEdit" class="push" aria-label="Close editor" onclick="$('editor').close()">✕</button></div>
+<div class="editorGrid">
+ <section>
+ <div id="editBoard" role="group" aria-label="Position setup board" aria-describedby="editHelp"></div>
+ <div class="row editActions"><button onclick="resetEditor()">Start</button><button onclick="clearEditor()">Clear</button><button id="editUndo" onclick="editorUndo()">Undo</button><button onclick="editFlip=!editFlip;drawEditor()">Flip</button></div>
+ </section>
+ <section>
+ <div id="palette" role="group" aria-label="Piece palette"></div>
+ <p class="muted" id="editHelp">Pick a piece and a square. Use Move to relocate a piece, or Erase to remove it. Arrow keys and Enter also work.</p>
+ <div class="row"><label>To move<select id="editTurn"><option value="w">White</option><option value="b">Black</option></select></label>
+ <label>Variant<select id="editVariant"><option value="">Standard</option><option value="960">Chess960</option></select></label></div>
+ <div class="row" id="pick960" hidden><input type="number" id="editNumber" min="0" max="959" value="518" aria-label="Chess960 number"><button onclick="choose960()">Load start</button></div>
+ <details id="rules"><summary>Castling and move counters</summary>
+ <div class="row"><label>Castling<input id="editCastle" maxlength="4" placeholder="KQkq"></label><label>En passant<input id="editEp" maxlength="2" placeholder="-"></label></div>
+ <div class="row"><label>Half-move<input type="number" id="editHalf" min="0" value="0"></label><label>Move number<input type="number" id="editFull" min="1" value="1"></label></div>
+ </details>
+ <label>Position (FEN)<textarea id="editFen" aria-label="Position FEN" spellcheck="false"></textarea></label>
+ <div class="row"><button onclick="loadEditor()">Load FEN</button><button onclick="copyEditor()">Copy FEN</button></div>
+ <div id="editStatus" role="status"></div>
+ <button id="analyzeSetup" class="primary wide" onclick="analyzeSetup()">Analyze position</button>
+ </section>
+</div></dialog>
 <dialog id="importer"><div class="row"><h1>New game</h1><button class="push" onclick="closeImport()" aria-label="Close import">✕</button></div>
 <div id="jobPanel" hidden><h2 id="jobTitle"></h2><progress id="jobMeter" aria-label="Analysis progress"></progress><span id="jobStatus" role="status"></span><div class="row">
 <button id="pauseJob" onclick="jobAction('pause')">Pause &amp; save</button><button id="resumeJob" class="primary" onclick="jobAction('resume')">Resume</button><button id="discardJob" onclick="jobAction('discard')">Discard</button><button class="push" onclick="closeImport()">Minimize</button></div><small>Progress is saved on this device. You can close the tab while Stockfish works.</small></div>
 <div id="startPanel"><p>Paste a PGN or type moves in chess notation.</p>
 <textarea id="pgn" placeholder="1. e4 e5 2. Nf3 Nc6 3. Bb5 a6" spellcheck="false"></textarea>
-<div class="row"><button onclick="$('file').click()">Upload PGN</button><input hidden type="file" id="file" accept=".pgn,.txt"></div>
+<div class="row"><button onclick="$('file').click()">Upload PGN</button><button onclick="openEditor()">Set up position</button><input hidden type="file" id="file" accept=".pgn,.txt"></div>
 <br><div class="row"><label style="flex:1">Variant<select id="variant" onchange="$('positionBox').hidden=this.value!='960'"><option value="">Auto from PGN</option><option value="960">Chess960</option></select></label><label style="flex:1">Game speed<select id="speed"><option value="">Auto from PGN</option><option>Bullet</option><option>Blitz</option><option>Rapid</option><option>Classical</option></select></label></div>
 <label id="positionBox" hidden>Chess960 start number <input style="width:110px" id="position" type="number" min="0" max="959" placeholder="0–959"><p class="muted">Leave blank for a PGN with FEN. Castle by moving the king onto its rook.</p></label>
 <p class="muted">Choose speed for moves without timing data. A manual override uses a representative time control for estimates.</p><label>Analysis depth<select id="depth"><option value="6000">Quick · 6k nodes per position</option><option selected value="30000">Balanced · 30k nodes per position</option><option value="150000">Deep · 150k nodes per position</option><option value="500000">Expert · 500k nodes per position</option></select></label><p class="muted">Stockfish searches deeper when the top moves are close, a piece is offered or the evaluation changes sharply.</p></div>
@@ -516,8 +555,164 @@ function perspective(){
  let i=game.players.findIndex(p=>names.includes(p.name.toLowerCase()))
  return cfg.side=='auto'||!cfg.side?(i<0?+(game.result=='0-1'):i):+cfg.side
 }
+const startingFen='rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1'
+let editorState=[],editFlip=false,brush='move',pick=null,undoEdit=[],previousGame=null
+const pieceText=p=>'prnbqkPRNBQK'.includes(p)&&p?(p.toUpperCase()==p?'White ':'Black ')+({p:'pawn',r:'rook',n:'knight',b:'bishop',k:'king',q:'queen'})[p.toLowerCase()]:'empty'
+const coordinate=i=>'abcdefgh'[i%8]+(8-Math.floor(i/8))
+const boardText=fen=>fen.split(' ')[0].replaceAll('/','').replace(/[1-8]/g,x=>' '.repeat(+x)).split('')
+function editorMessage(msg,error=false){
+ $('editStatus').textContent=msg;$('editStatus').classList.toggle('bad',error)
+}
+function editorFen(){
+ let board=Array.from({length:8},(_,i)=>editorState.slice(i*8,i*8+8).join('').replace(/ +/g,x=>x.length)).join('/')
+ return [board,$('editTurn').value,$('editCastle').value||'-',$('editEp').value||'-',$('editHalf').value||'0',$('editFull').value||'1'].join(' ')
+}
+function setEditor(fen,variant=''){
+ let [board,side='w',castle='-',ep='-',half=0,full=1]=fen.trim().split(/\s+/)
+ if(board.split('/').length!=8||board.split('/').some(row=>!/^[prnbkqPRNBKQ1-8]+$/.test(row)||boardText(row).length!=8)||!['w','b'].includes(side)){
+  editorMessage('Check the FEN. Each of the eight ranks needs eight squares.',true);return false
+ }
+ editorState=boardText(board);pick=null
+ $('editTurn').value=side;$('editCastle').value=castle;$('editEp').value=ep;$('editHalf').value=half;$('editFull').value=full
+ $('editVariant').value=variant;$('pick960').hidden=!variant
+ drawEditor();return true
+}
+function saveEdit(){
+ undoEdit.push([editorFen(),$('editVariant').value])
+ if(undoEdit.length>80)undoEdit.shift()
+}
+function editorUndo(){if(undoEdit.length)setEditor(...undoEdit.pop())}
+function openEditor(){
+ stop()
+ let fen=displayed()?.afterFen||game?.suggestion?.fen||rows()[0]?.fen||startingFen
+ undoEdit=[];editFlip=!!game&&flip;brush='move'
+ setEditor(fen,game?.variant=='Chess960'?'960':'')
+ $('editor').showModal()
+}
+function resetEditor(){saveEdit();setEditor(startingFen)}
+function clearEditor(){saveEdit();setEditor('8/8/8/8/8/8/8/8 w - - 0 1',$('editVariant').value)}
+function chooseBrush(p){brush=p;pick=null;drawEditor()}
+function drawEditor(){
+ editorMessage('')
+ $('editUndo').disabled=!undoEdit.length
+ $('editFen').value=editorFen()
+ $('palette').innerHTML=[...'KQRBNPkqrbnp','move','erase'].map(p=>'<button data-brush="'+p+'" aria-label="'+(pieces[p]?pieceText(p):p)+'" aria-pressed="'+(p==brush)+'" class="'+(p==brush?'chosen ':'')+(pieces[p]?'':'txt')+'">'+(pieces[p]||(p=='move'?'Move':'Erase'))+'</button>').join('')
+ for(let el of $('palette').children)el.onclick=()=>{chooseBrush(el.dataset.brush);$('palette').querySelector('[data-brush="'+brush+'"]').focus({preventScroll:true})}
+ $('editBoard').innerHTML=Array.from({length:64},(_,j)=>{
+   let i=editFlip?63-j:j,key=coordinate(i),p=editorState[i]
+   return '<button class="sq '+((j%8+(j>>3))%2?'dark ':'')+(i===pick?'chosen':'')+'" data-index="'+i+'" data-key="'+key+'" aria-label="'+key+' '+pieceText(p)+'" tabindex="'+(j?'-1':'0')+'">'+(!(j%8)?'<small>'+key[1]+'</small>':'')+(j>=56?'<small class="file">'+key[0]+'</small>':'')+(pieces[p]||'')+'</button>'
+ }).join('')
+}
+function editSquare(i,erase=false){
+ if(brush=='move'&&!erase&&pick===null){
+  if(editorState[i]==' '){editorMessage('Select a piece first, or choose one from the palette.');return}
+  pick=i;drawEditor();return
+ }
+ if(pick===i){pick=null;drawEditor();return}
+ saveEdit()
+ if(erase||brush=='erase')editorState[i]=' '
+ else if(pick!==null){editorState[i]=editorState[pick];editorState[pick]=' '}
+ else editorState[i]=brush
+ // Never guess castling or en passant privileges for a manually changed board.
+ pick=null;$('editCastle').value='-';$('editEp').value='-'
+ drawEditor()
+ editorMessage('Castling and en passant cleared. Set them above if needed.')
+}
+function loadEditor(){
+ saveEdit()
+ if(!setEditor($('editFen').value,$('editVariant').value))undoEdit.pop()
+}
+async function copyEditor(){
+ try{await navigator.clipboard.writeText($('editFen').value);editorMessage('FEN copied.')}
+ catch(e){$('editFen').select();editorMessage('The position is selected. Use your copy shortcut.')}
+}
+async function choose960(){
+ try{
+  let n=$('editNumber').value
+  if(!/^\d{1,3}$/.test(n)||+n>959)throw Error('Choose a number from 0 to 959.')
+  let d=await request('/position',{action:'validate',number:+n})
+  saveEdit();setEditor(d.fen,'960')
+ }catch(e){editorMessage(e.message,true)}
+}
+async function analyzeSetup(){
+ let fen=$('editFen').value.trim(),variant=$('editVariant').value
+ if(!setEditor(fen,variant))return
+ let submitted=editorFen()
+ $('analyzeSetup').disabled=true
+ editorMessage('Stockfish is comparing candidate moves…')
+ try{
+   let d=await request('/position',{action:'analyze',fen,chess960:!!variant,n:+$('depth').value||30000})
+   if(!$('editor').open)return
+   if($('editFen').value.trim()!=submitted||editorFen()!=submitted||variant!=$('editVariant').value){editorMessage('Position changed. Analyze again.',true);return}
+   $('editor').close();closeImport()
+   if(!game?.position)previousGame={game,at,tab,flip}
+   game=d;flip=!!d.suggestion.side;go(0,1)
+ }catch(e){editorMessage(e.message,true)}
+ finally{$('analyzeSetup').disabled=false}
+}
+function returnGame(){
+ if(!previousGame)return
+ let saved=previousGame;previousGame=null;game=saved.game;flip=saved.flip;go(saved.at,saved.tab)
+}
+async function studyPGN(open=false){
+ try{
+  let base=game.suggestion
+  let out=await request('/position',{action:'pgn',fen:base.fen,chess960:game.variant=='Chess960',line:branch.map(x=>x.uci)})
+  if(open){openImport();$('pgn').value=branch.length?out.raw:out.raw.replace(/[*]\s*$/,'');$('pgn').focus();$('pgn').selectionStart=$('pgn').selectionEnd=$('pgn').value.length}
+  else downloadPGN(out.raw)
+ }catch(e){alert(e.message)}
+}
+function positionView(){
+ let r=game.suggestion
+ return '<div class="positionView"><div class="row"><h2>Position study</h2><button class="push turn" onclick="openEditor()">Edit board</button></div>'+
+ '<div class="muted">'+game.variant+' · '+sideName(r.side)+' to move · '+score(r.before)+'</div>'+
+ '<h1>'+num(r)+'</h1>'+note(r)+'<div class="planRow">'+r.plans.map((p,i)=>planButton(p,i)).join('')+'</div>'+
+ '<p>Step through a line or play any legal move on the board. Your saved game is unchanged.</p>'+
+ '<small>Depth '+r.depth+' · '+r.nodes.toLocaleString()+' nodes'+(r.changed?' · the top choice changed on the deeper search':'')+'</small>'+
+ '<p class="muted">Use the arrow keys to move between squares. Enter or Space selects a piece and its destination. Esc clears the selection.</p>'+
+ '<button onclick="studyPGN(true)">Add moves in PGN</button><button class="primary" onclick="returnGame()">'+(previousGame?.game?'Return to game':'Close study')+'</button></div>'
+}
+for(let key of ['editTurn','editCastle','editEp','editHalf','editFull','editVariant']){
+ $(key).oninput=()=>{$('editFen').value=editorFen();$('pick960').hidden=!$('editVariant').value;editorMessage('')}
+}
+$('editBoard').onclick=e=>{
+ let tile=e.target.closest('.sq');if(!tile)return
+ editSquare(+tile.dataset.index)
+ focusTile($('editBoard'),tile.dataset.key)
+}
+function focusTile(el,key){
+ let cell=el.querySelector('[data-key="'+key+'"]')
+ if(!cell)return
+ for(let sq of el.querySelectorAll('.sq'))sq.tabIndex=sq==cell?0:-1
+ cell.focus({preventScroll:true})
+}
+function keyBoard(e){
+ const cell=e.target.closest('.sq')
+ if(!cell)return
+ let container=cell.parentElement,editor=container==$('editBoard')
+ let key=cell.dataset.key,i=[...container.querySelectorAll('.sq')].indexOf(cell)
+ let next={ArrowUp:i>=8?i-8:i,ArrowDown:i<56?i+8:i,ArrowLeft:i%8?i-1:i,ArrowRight:i%8!=7?i+1:i,Home:i-i%8,End:i-i%8+7}[e.key]
+ if(next!=null){e.preventDefault();e.stopPropagation();focusTile(container,container.querySelectorAll('.sq')[next].dataset.key);return}
+ if(editor){
+   if(e.key=='Delete'||e.key=='Backspace'){e.preventDefault();editSquare(+cell.dataset.index,true);focusTile(container,key)}
+   if(e.key=='Escape'&&pick!==null){e.preventDefault();pick=null;drawEditor();focusTile(container,key)}
+   return
+ }
+ if(e.key=='Escape'&&selected){e.preventDefault();e.stopPropagation();selectSquare('');$('boardLive').textContent='Selection cleared.';return}
+ if(!['Enter',' '].includes(e.key)||preview||busy||training&&checking)return
+ e.preventDefault();stop()
+ if(selected&&legal().some(m=>m.startsWith(selected+key))){
+   let move=selected+key;playMove(move).then(()=>{if(!document.querySelector('dialog[open]'))focusTile($('board'),key)})
+   return
+ }
+ let options=legal().filter(x=>x.startsWith(key))
+ selectSquare(options.length&&selected!=key?key:'')
+ $('boardLive').textContent=selected?'Selected '+cell.getAttribute('aria-label')+'. Choices include '+[...new Set(options.map(x=>x.slice(2,4)))].join(', '):options.length?'Selection cleared.':'No legal move starts here.'
+}
+$('board').addEventListener('keydown',keyBoard)
+$('editBoard').addEventListener('keydown',keyBoard)
 let preview=null,focusMove=null,searching=false,focusError=''
-const reviewMove=()=>focusMove||current()
+const reviewMove=()=>focusMove||game?.suggestion||current()
 const inLine=()=>!!preview
 const activeLine=()=>preview?.r.plans[preview.choice]
 function plyName(r,index,san){
@@ -603,14 +798,14 @@ async function loadStepNotes(){
 function lineView(){
  let {r,step,choice}=preview,p=activeLine()
  let next=p.steps[step]
- return '<div class="row"><h2>Compare lines</h2><button class="push turn" onclick="closeLine()">Back to review ×</button></div>'+
+ return '<div class="row"><h2>Compare lines</h2><button class="push turn" onclick="closeLine()">'+(game.position?'Back to study':'Back to review')+' ×</button></div>'+
  '<div class="muted">'+num(r)+' · '+r.label+'</div><div id="stepCoach">'+stepNote()+'</div>'+
  '<div class="planRow">'+r.plans.map((v,j)=>planButton(v,j,j==choice)).join('')+'</div>'+
  '<div class="steps"><button class="'+(!step?'picked':'')+'" onclick="walk(0)">Before</button>'+p.steps.map((x,j)=>'<button class="'+(j+1==step?'picked':'')+'" onclick="walk('+(j+1)+')">'+plyName(r,j,x[1])+'</button>').join('')+'</div>'+
  '<div class="row"><button onclick="walk('+(step-1)+')" '+(!step?'disabled':'')+'>‹ Previous</button><small class="push">'+step+' / '+p.steps.length+'</small><button class="push" onclick="walk('+(step+1)+')" '+(!next?'disabled':'')+'>Next ›</button></div>'+
  '<p class="muted">'+(next?'Next in this line · '+plyName(r,step,next[1]):'End of the saved line')+'</p>'+
  '<p class="muted">'+(p.title=='Defense'?'This shows one legal defense against the same reply. The moves are illustrative.':'The bar shows '+(step?'the evaluation of the first move in this line.':'the position before the decision.'))+' Use ← and → to step through. Esc returns to the game.</p>'+
- '<div class="row actions"><button onclick="closeLine()">Return to game</button><button class="primary" onclick="tryHere()">Play from here</button></div>'
+ '<div class="row actions"><button onclick="closeLine()">'+(game.position?'Back to study':'Return to game')+'</button><button class="primary" onclick="tryHere()">Play from here</button></div>'
 }
 async function deeper(){
  if(searching)return
@@ -624,7 +819,7 @@ async function deeper(){
  finally{if(ticket==version){searching=false;render()}}
 }
 async function tryHere(){
- let n=preview.step,index=at-1,steps=activeLine().steps.slice(0,n)
+ let n=preview.step,index=game.position?0:at-1,steps=activeLine().steps.slice(0,n)
  if(!n){go(index,1);return}
  go(index,1)
  let ticket=++version
@@ -639,7 +834,7 @@ const players=()=>columns('',(_,i)=>'<div class="player"><span class="dot '+(i?'
 const strengths=()=>columns('Played like', (a,i)=>'<strong title="Experimental game rating">'+rating(a,i)+'</strong>')
 const accuracy=()=>columns('Accuracy', (a,i)=>'<div class="score '+(i?'b':'')+'">'+average(a)+'</div>')
 const categories=[['Opening',r=>r.phase=='Opening'],['Tactics',r=>r.tactic],['Strategy',r=>r.phase=='Middlegame'&&!r.tactic&&!r.fork],['Endgame',r=>r.phase=='Endgame']]
-function skills(){return categories.map(([l,f])=>columns(l,a=>{let g=a.filter(r=>!r.forced&&f(r));return '<button class="skill" title="'+g.length+' moves · review biggest drop" '+(g.length?'onclick="go('+(rows().indexOf(worst(g))+1)+',1)"':'disabled')+'>' + average(g)+(tab==2&&g.length?' <small>('+g.length+')</small>':'')+'</button>'})).join('')}
+function skills(){return categories.map(([l,f])=>columns(l,a=>{let g=a.filter(r=>!r.forced&&f(r));return '<button class="skill" title="'+g.length+(g.length==1?' move':' moves')+' · review biggest drop" '+(g.length?'onclick="go('+(rows().indexOf(worst(g))+1)+',1)"':'disabled')+'>' + average(g)+(tab==2&&g.length?' <small>('+g.length+')</small>':'')+'</button>'})).join('')}
 function overview(){
  let labels=Object.keys(icons).map(l=>columns('<button title="'+why[l]+'" onclick="jump(\''+l+'\')">'+badge(l)+l+'</button>',a=>'<strong style="color:'+icons[l][1]+'">'+a.filter(r=>r.label==l).length+'</strong>')).join('')
  return '<div><div class="opening">'+esc(game.speed||'Unknown')+' · '+esc(game.opening)+'</div>'+summary()+'</div>'+graph()+'<div class="grid">'+players()+accuracy()+'</div><div class="grid labels">'+labels+'</div><div class="grid divider">'+strengths()+'</div><div class="grid mini">'+skills()+'</div><div class="row actions"><button onclick="go(at,2)">More stats</button><button class="primary" onclick="go(1,1)">Start review →</button></div>'
@@ -715,11 +910,11 @@ async function storePrefs(o={}){
 }
 async function applySettings(){
  let changed=cfg.model!=$('optmodel').value;await storePrefs();$('depth').value=cfg.depth;$('settings').close()
- if(game&&changed){
+ if(game&&changed&&!game.position){
   let refreshed=await request('/rescore',{raw:game.raw})
   if(refreshed){game=refreshed;resetPlay()}
  }
- if(game)flip=!!perspective()
+ if(game&&!game.position)flip=!!perspective()
  if(training){board();return}
  render()
 }
@@ -949,15 +1144,16 @@ function board(){
  if(flip)cells.reverse()
  $('board').innerHTML=cells.map((p,i)=>{
  let x=i%8,y=i>>3,f='abcdefgh'[flip?7-x:x],rank=flip?1+y:8-y,key=f+rank,end=r?.uci.slice(2,4)==key
- return '<div data-key="'+key+'" class="sq '+((x+y)%2?'dark ':'')+(end||r?.uci.slice(0,2)==key?'active':'')+'">'+(!x?'<small>'+rank+'</small>':'')+(y==7?'<small class="file">'+f+'</small>':'')+(pieces[p]||'')+(end&&r?.label&&!training?badge(r.label):'')+'</div>'
+ return '<div data-key="'+key+'" role="button" aria-label="'+key+' '+pieceText(p)+'" aria-pressed="false" tabindex="'+(i==0?'0':'-1')+'" class="sq '+((x+y)%2?'dark ':'')+(end||r?.uci.slice(0,2)==key?'active':'')+'">'+(!x?'<small>'+rank+'</small>':'')+(y==7?'<small class="file">'+f+'</small>':'')+(pieces[p]||'')+(end&&r?.label&&!training?badge(r.label):'')+'</div>'
  }).join('')
- arrows(r)
+ if(game?.position&&!r)arrows({...game.suggestion,uci:'',label:'Best'})
+ else arrows(r)
  ;['topPlayer','bottomPlayer'].forEach((id,j)=>{
  let side=flip?j:1-j,p=game?.players[side],result=game?.result,win=result==(side?'0-1':'1-0')
  $(id).innerHTML='<span class="avatar">'+pieces[side?'k':'K']+'</span>'+esc(p?.name||sideName(side))+' <small>'+esc(p?.elo||'')+'</small>'+(result&&result!='*'?'<span class="push result '+(win?'won':'')+'">'+(win?'1':result=='1/2-1/2'?'½':'0')+'</span>':'')
  })
  let paths=['M6 5v14M18 5l-7 7 7 7','M15 5l-7 7 7 7',timer?'M8 5v14M16 5v14':'M7 4l12 8-12 8z','M9 5l7 7-7 7','M18 5v14M6 5l7 7-7 7','M4 8h16l-4-4M20 16H4l4 4']
- $('controls').innerHTML='<span id="pos">'+(r?.text||(r?num(r):'Start'))+'</span>'+paths.map((d,i)=>'<button title="'+['Start','Previous','Play / pause','Next','End','Flip board'][i]+'" onclick="control('+i+')" '+((preview?i==2||i<2&&!preview.step||i>2&&i<5&&preview.step==activeLine().steps.length:i<2&&!at&&!branch.length||i>2&&i<5&&at==rows().length)?'disabled':'')+'>'+path(d)+'</button>').join('')
+ $('controls').innerHTML='<span id="pos">'+(r?.text||(r?num(r):game?.position?'Setup':'Start'))+'</span>'+paths.map((d,i)=>'<button title="'+['Start','Previous','Play / pause','Next','End','Flip board'][i]+'" onclick="control('+i+')" '+((preview?i==2||i<2&&!preview.step||i>2&&i<5&&preview.step==activeLine().steps.length:i<2&&!at&&!branch.length||i>2&&i<5&&at==rows().length||game?.position&&i==2)?'disabled':'')+'>'+path(d)+'</button>').join('')
 }
 function stop(){clearInterval(timer);timer=null}
 function control(i){
@@ -965,17 +1161,22 @@ function control(i){
  if(i==5){flip=!flip;selected='';board();return}
  if(preview){if(i!=2)walk([0,preview.step-1,0,preview.step+1,activeLine().steps.length][i]);return}
  if(branch.length&&i==1){undoLine();return}
+ if(game.position&&i!==0)return
  if(i==2){resetPlay();if(timer)stop();else{if(at==rows().length)at=0;timer=setInterval(()=>{if(++at>=rows().length)stop();render()},+cfg.speed||950)}render();return}
  go([0,at-1,0,at+1,rows().length][i])
 }
 function go(n,t=tab){stop();resetPlay();at=Math.max(0,Math.min(n,rows().length));tab=t;render()}
 document.onkeydown=e=>{if(document.querySelector('dialog[open]')||['INPUT','TEXTAREA','SELECT'].includes(e.target.tagName))return
  if(e.key=='Escape'&&preview){closeLine();return}
- if(['ArrowLeft','ArrowRight','Home','End'].includes(e.key)){e.preventDefault();control({ArrowLeft:1,ArrowRight:3,Home:0,End:4}[e.key])}}
+ let slider=e.target.matches('.graph')
+ if(['ArrowLeft','ArrowRight','Home','End'].includes(e.key)||slider&&['ArrowUp','ArrowDown'].includes(e.key)){
+  e.preventDefault();control({ArrowLeft:1,ArrowDown:1,ArrowRight:3,ArrowUp:3,Home:0,End:4}[e.key])
+  if(slider)document.querySelector('.graph')?.focus({preventScroll:true})
+ }}
 function graph(){
  let a=[game.initial,...rows().map(r=>r.cp)],X=i=>4+392*i/(a.length-1),Y=c=>45-39*Math.tanh(c/440)
  let line=a.map((c,i)=>X(i)+','+Y(c)).join(' ')
- return '<div class="graph" onmousemove="seek(event,this)" onclick="seek(event,this,true)" onmouseleave="this.lastChild.hidden=true"><svg viewBox="0 0 400 90" preserveAspectRatio="none"><polygon points="0,90 0,'+Y(a[0])+' '+line+' 400,'+Y(a.at(-1))+' 400,90" fill="#eff1ea"/><path d="M0 45H400" stroke="#929693" stroke-dasharray="3 3"/>'+rows().map((r,i)=>['Book','Best','Excellent'].includes(r.label)?'':'<circle cx="'+X(i+1)+'" cy="'+Y(r.cp)+'" r="3.6" fill="'+icons[r.label][1]+'"/>').join('')+'<path stroke="#a3dc69" stroke-width="2" d="M'+X(at)+' 0V90"/></svg><output hidden></output></div>'
+ return '<div class="graph" tabindex="0" role="slider" aria-label="Game position" aria-valuemin="0" aria-valuemax="'+rows().length+'" aria-valuenow="'+at+'" aria-valuetext="'+(current()?num(current()):'Starting position')+'" onmousemove="seek(event,this)" onclick="seek(event,this,true)" onmouseleave="this.lastChild.hidden=true"><svg viewBox="0 0 400 90" preserveAspectRatio="none"><polygon points="0,90 0,'+Y(a[0])+' '+line+' 400,'+Y(a.at(-1))+' 400,90" fill="#eff1ea"/><path d="M0 45H400" stroke="#929693" stroke-dasharray="3 3"/>'+rows().map((r,i)=>['Book','Best','Excellent'].includes(r.label)?'':'<circle cx="'+X(i+1)+'" cy="'+Y(r.cp)+'" r="3.6" fill="'+icons[r.label][1]+'"/>').join('')+'<path stroke="#a3dc69" stroke-width="2" d="M'+X(at)+' 0V90"/></svg><output hidden></output></div>'
 }
 function seek(e,el,click){let f=(e.clientX-el.getBoundingClientRect().left)/el.clientWidth,i=Math.max(0,Math.min(rows().length,Math.round((f*400-4)/392*rows().length))),r=rows()[i-1],o=el.lastChild
  if(click)return go(i)
@@ -985,16 +1186,17 @@ function jump(l){let i=rows().findIndex((r,j)=>j>=at&&r.label==l);if(i<0)i=rows(
 function moves(){
  let r=reviewMove(),list=''
  rows().forEach((x,i)=>{if(!i||!x.side)list+='<div><small>'+x.num+'.</small>'+(!i&&x.side?'<span></span>':'')
- list+='<button class="'+(i+1==at?'selected':'')+'" onclick="go('+(i+1)+')">'+x.san+badge(x.label)+'</button>'
+ list+='<button aria-label="'+num(x)+' '+x.label+'" aria-current="'+(i+1==at?'step':'false')+'" class="'+(i+1==at?'selected':'')+'" onclick="go('+(i+1)+')">'+x.san+badge(x.label)+'</button>'
  if(x.side||i==rows().length-1)list+='</div>'})
  return (game.variant=='Chess960'?'<small>Chess960 · Castle by moving the king onto its rook.</small>':'')+graph()+(r?'<h2 class="row">'+badge(r.label)+num(r)+' · '+r.label+'<small class="push">'+score(r.before)+' → '+score(r.cp)+'</small></h2>'+explain(r):'<h2>Starting position</h2>')+'<div class="moves">'+list+'</div><div class="row actions"><button onclick="retry()">Practice</button><button class="primary" onclick="nextError()">Next slip →</button></div>'
 }
 let branch=[],training=null,selected='',drag=null,busy=false,version=0
 const displayed=()=>preview?previewBoard():branch.at(-1)||focusMove||current()
-const legal=()=>displayed()?.next||rows()[0]?.choices||[]
+const legal=()=>displayed()?.next||game?.suggestion?.choices||rows()[0]?.choices||[]
 function selectSquare(key){
  selected=key
  for(let sq of $('board').querySelectorAll('.sq')){
+  sq.setAttribute('aria-pressed',String(sq.dataset.key==key))
   sq.classList.toggle('chosen',sq.dataset.key==key)
   sq.classList.toggle('target',!!key&&legal().some(m=>m.startsWith(key+sq.dataset.key)))
  }
@@ -1037,7 +1239,7 @@ async function playMove(move){
   if(!['q','r','b','n'].includes(pick))return
   move+=pick
  }
- if(training){attempt(move);return}
+ if(training){await attempt(move);return}
  if(busy)return
  let ticket=++version
  busy=true;tab=1;render()
@@ -1049,9 +1251,9 @@ async function playMove(move){
 }
 function variationView(){
  let r=branch.at(-1)
- return '<h2>Explore a line</h2><p>From '+(current()?num(current()):'the start')+' · '+branch.map(x=>x.seed?x.san:num(x)).join(' ')+'</p>'+
+ return '<h2>Explore a line</h2><p>From '+(current()?num(current()):game.position?'the setup':'the start')+' · '+branch.map(x=>x.seed?x.san:num(x)).join(' ')+'</p>'+
  (r?'<h2 class="row">'+badge(r.label)+num(r)+' · '+r.label+'<small class="push">'+score(r.before)+' → '+score(r.cp)+'</small></h2>'+explain(r):'')+
- '<p>'+(busy?'Stockfish is evaluating…':r?.terminal?'Game over · '+r.terminal:'Play another response on the board.')+'</p><small>Adaptive 30k search. Your saved game stays unchanged.</small><div class="row"><button onclick="undoLine()" '+(busy?'disabled':'')+'>Undo</button><button class="primary" onclick="go(at,1)">Return to game</button></div>'
+ '<p>'+(busy?'Stockfish is evaluating…':r?.terminal?'Game over · '+r.terminal:'Play another response on the board.')+'</p><small>Adaptive 30k search. Your saved game stays unchanged.</small><div class="row"><button onclick="undoLine()" '+(busy?'disabled':'')+'>Undo</button><button class="primary" onclick="go(at,1)">'+(game.position?'Reset line':'Return to game')+'</button></div>'+(game.position&&branch.length&&!busy?'<div class="row"><button onclick="studyPGN(false)">Export PGN</button><button onclick="studyPGN(true)">Review this line</button></div>':'')
 }
 function undoLine(){if(!busy){branch.pop();while(branch.at(-1)?.seed)branch.pop();render()}}
 let checking=false
@@ -1102,7 +1304,7 @@ function retry(explicit){
  let pool=slips.length?slips:mine.length?mine:rows()
  let target=explicit||(current()&&!current().forced?current():worst(pool))
  let index=rows().indexOf(target)
- go(index,1);training=target;training.assisted=false;checking=false;flip=!!target.side;board()
+ go(index,1);$('actionsBar').replaceChildren();training=target;training.assisted=false;checking=false;flip=!!target.side;board()
  let goal=target.best.endsWith('#')?'Find checkmate in one':target.before*(1-2*target.side)>90000?'Find the forced mate':target.cp*(1-2*target.side)<-90000&&target.before*(1-2*target.side)>=-90000?'Prevent checkmate':'Find a strong move'
  $('content').innerHTML='<h2>'+goal+'</h2><p>'+sideName(target.side)+' to play · Move '+target.num+' · '+target.phase+'</p><p>Play on the board or enter a move. Stockfish will check other good ideas too.</p><form id="try" class="row"><input autocomplete="off" id="guess" aria-label="Your move" placeholder="Nf3 or g1f3"><button class="primary" id="tryCheck">Check</button></form><button id="giveHint">Get a hint</button><p id="hint" role="status"></p><button id="reveal">Show review</button><small>Practice returns in History. A hint or a miss schedules another try in 10 minutes. Unaided solves increase the interval.</small>'
  let count=0
@@ -1115,18 +1317,21 @@ function retry(explicit){
  $('reveal').onclick=()=>{schedulePractice(target,false);go(index+1,1)}
  $('try').onsubmit=e=>{e.preventDefault();attempt($('guess').value)}
 }
-function exportPGN(){downloadPGN(game.raw)}
+function exportPGN(){if(game.position)return studyPGN(false);downloadPGN(game.raw)}
 function downloadPGN(raw){
  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([raw],{type:'application/x-chess-pgn'}));a.download='knightnote.pgn';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)
 }
 function nextError(){let a=rows().findIndex((r,i)=>i>=at&&r.loss>=5);if(a<0)a=rows().findIndex(r=>r.loss>=5);if(a<0)a=rows().indexOf(worst(rows()));go(a+1,1)}
 function worst(a){return a.reduce((x,y)=>x.loss>y.loss?x:y)}
 function render(){
- selected='';board()
- $('tabs').innerHTML=['Overview','Moves','Stats','AI'].map((x,i)=>'<button class="'+(tab==i?'on':'')+'" onclick="go(at,'+i+')">'+x+'</button>').join('')
- if(!game){$('content').innerHTML='<h1>No game imported</h1><p>Paste moves, upload a PGN or select a saved game to begin.</p><button class="primary" onclick="openImport()">New game</button>';return}
- $('content').innerHTML=preview?lineView():busy||branch.length?variationView():[overview,moves,stats,coach][tab]()
- let el=document.querySelector('.selected');if(el)el.parentNode.parentNode.scrollTop=el.parentNode.offsetTop-el.parentNode.parentNode.offsetTop-80
+ selected='';board();$('actionsBar').replaceChildren()
+ $('tabs').hidden=!!game?.position
+ $('tabs').innerHTML=['Overview','Moves','Stats','AI'].map((x,i)=>'<button aria-pressed="'+(tab==i)+'" class="'+(tab==i?'on':'')+'" onclick="go(at,'+i+')">'+x+'</button>').join('')
+ if(!game){$('content').innerHTML='<h1>No game imported</h1><p>Paste moves, upload a PGN or select a saved game to begin.</p><button class="primary" onclick="openImport()">New game</button><button onclick="openEditor()">Set up position</button>';return}
+ $('content').innerHTML=preview?lineView():busy||branch.length?variationView():game.position?positionView():[overview,moves,stats,coach][tab]()
+ let actions=$('content').querySelector(':scope > .actions')
+ if(actions)$('actionsBar').append(actions)
+ let el=document.querySelector('.moves .selected');if(el)el.parentNode.parentNode.scrollTop=el.parentNode.offsetTop-el.parentNode.parentNode.offsetTop-80
  $('content').scrollTop=0
 }
 function openImport(){stop();board();$('speed').value='';$('variant').value='';$('position').value='';$('positionBox').hidden=true;$('importer').showModal()}
@@ -2013,8 +2218,80 @@ def benchmark():
     finally:branch_slot.release()
 
 branch_slot=threading.BoundedSemaphore(1)
+def setup_board(req):
+    if req.get('number') is not None:
+        n=int(req['number'])
+        if not 0<=n<960:raise ValueError('Choose a Chess960 number from 0 to 959.')
+        return chess.Board.from_chess960_pos(n)
+    raw=req.get('fen','').strip()
+    if not raw or len(raw)>180:raise ValueError('Enter a valid FEN position.')
+    try:b=chess.Board(raw,chess960=bool(req.get('chess960')))
+    except ValueError:raise ValueError('Check the FEN. Use eight ranks, side to move, castling, en passant and the two move counters.')
+    errors=[
+        (chess.STATUS_NO_WHITE_KING|chess.STATUS_NO_BLACK_KING|chess.STATUS_TOO_MANY_KINGS,'Place exactly one king of each color.'),
+        (chess.STATUS_PAWNS_ON_BACKRANK,'A pawn cannot be on the first or last rank.'),
+        (chess.STATUS_BAD_CASTLING_RIGHTS,'The castling rights do not match the king and rook positions.'),
+        (chess.STATUS_INVALID_EP_SQUARE,'Check the en passant square or set it to a dash.'),
+        (chess.STATUS_OPPOSITE_CHECK,'The player who just moved cannot still be in check. Check the side to move.'),
+        (chess.STATUS_TOO_MANY_WHITE_PIECES|chess.STATUS_TOO_MANY_BLACK_PIECES,'Each side may have up to 16 pieces, including its king.'),
+        (chess.STATUS_TOO_MANY_WHITE_PAWNS|chess.STATUS_TOO_MANY_BLACK_PAWNS,'Use at most eight pawns for each side.')]
+    status=b.status()
+    if status:raise ValueError(next((msg for bit,msg in errors if status&bit),'This position is illegal. Check both kings and the previous move.'))
+    return b
+
+def position_pgn(b,tokens=()):
+    if len(tokens)>100:raise ValueError('Use up to 100 half-moves in an exploration.')
+    pgn=chess.pgn.Game()
+    pgn.setup(b)
+    if b.chess960:
+        pgn.headers['Variant']='Chess960'
+        pgn.headers['FEN']=b.shredder_fen()
+        pgn.headers['SetUp']='1'
+    pgn.headers['Event']='Position study'
+    pgn.headers['White']='White';pgn.headers['Black']='Black'
+    node=pgn
+    for token in tokens:
+        m=b.parse_uci(token)
+        if not m or b.is_game_over():raise ValueError('Illegal continuation.')
+        node=node.add_variation(m)
+        b.push(m)
+    pgn.headers['Result']=b.result()
+    return str(pgn)
+
+def study_position(req):
+    b=setup_board(req)
+    fen=b.fen(en_passant='fen',shredder=b.chess960)
+    action=req.get('action')
+    if action=='validate':return dict(fen=fen)
+    if action=='pgn':return dict(raw=position_pgn(b.copy(),req['line']))
+    if action!='analyze':raise ValueError('Unknown position command.')
+    n=req.get('n',30000)
+    if n not in BUDGETS:raise ValueError('Invalid analysis setting.')
+    if b.is_game_over():
+        end=b.outcome().termination.name.lower().replace('_',' ')
+        raise ValueError('The position ends in '+end+'. Edit a square or the side to move to continue.')
+    if not branch_slot.acquire(False):raise ValueError('Finish the current position search first.')
+    try:
+        with chess.engine.SimpleEngine.popen_uci(str(ENGINE)) as engine:
+            engine.configure({'Hash':64})
+            first=analyse_position(engine,b,n,width=3)
+            deep=analyse_position(engine,b,min(n*6,2000000),width=3)
+    finally:branch_slot.release()
+    cp,pv,mate=unpack_position(deep)[0]
+    m=pv[0]
+    phase='Endgame' if sum(VALUES[p.piece_type] for p in b.piece_map().values() if p.piece_type not in (1,6))<=20 else 'Opening' if b.fullmove_number<=10 else 'Middlegame'
+    topic,idea,hint,clue=idea_for(b,pv,phase)
+    plans=[]
+    for i,(score,line,distance) in enumerate(unpack_position(deep)):
+        plans.append(dict(title='Best' if not i else 'Option '+str(i+1),steps=move_frames(b,line),cp=score,mate=distance))
+    r=dict(num=b.fullmove_number,side=int(not b.turn),san=b.san(m),uci=m.uci(),solution=m.uci(),label='Best',phase=phase,fen=fen,before=cp,
+           beforeMate=mate,plans=plans,theme=topic,reason=idea,choices=[x.uci() for x in b.legal_moves],depth=deep['depth'],nodes=deep['nodes'],
+           changed=first['lines'][0][1][0]!=m.uci())
+    return dict(position=True,suggestion=r,initial=cp,initialMate=mate,start=b.board_fen(),variant='Chess960' if b.chess960 else 'Standard',
+                players=[dict(name='White'),dict(name='Black')],result='*',raw=position_pgn(b.copy()),rows=[])
+
 def variation(req,inspect=False):
-    b,moves,data=parse(req['raw'])
+    b,moves,data=parse(req['raw'],allow_start=True)
     index=req['at']
     line=req['line']
     if not 0<=index<=len(moves) or not 1<=len(line)<=100: raise ValueError('Variation limit reached.')
@@ -2425,7 +2702,7 @@ class Server(BaseHTTPRequestHandler):
             self.send({})
             threading.Thread(target=self.server.shutdown).start()
             return
-        if self.path not in ('/analyze','/settings','/auth','/variation','/games','/rescore','/archive-action','/focus','/benchmark','/report','/practice','/manage','/line'): return self.send_error(404)
+        if self.path not in ('/analyze','/settings','/auth','/variation','/games','/rescore','/archive-action','/focus','/benchmark','/report','/practice','/manage','/line','/position'): return self.send_error(404)
         try:
             size=int(self.headers['Content-Length'])
             if not 0<size<=(5000000 if self.path=='/archive-action' else 500000):
@@ -2437,6 +2714,7 @@ class Server(BaseHTTPRequestHandler):
                 result=enrich(json.loads(f.read_text()))
                 if state['game'] and state['game']['raw']==req['raw']:state.update(game=result)
                 return self.send(result)
+            if self.path=='/position':return self.send(study_position(req))
             if self.path=='/line':return self.send(describe_line(req))
             if self.path=='/report':return self.send(progress_report(req))
             if self.path=='/practice':return self.send(practice_log(req))
