@@ -458,6 +458,35 @@ def unpack_position(record):
 def search(engine,b,n):
     return unpack_position(analyse_position(engine,b,n))
 
+def ordinary_grade(loss):
+    return next(name for limit,name in [(2,'Excellent'),(5,'Good'),(10,'Inaccuracy'),(20,'Mistake'),(101,'Blunder')] if loss<limit)
+
+def special_grade(b,m,r,defenses):
+    # Revisit old Tricky labels when opening a saved review. The opponent
+    # must have a narrow, non-obvious defense in a still playable position.
+    label=r['label']
+    if label=='Tricky':label='Best' if r['san']==r['best'] else ordinary_grade(r['loss'])
+    r.pop('trap',None)
+    r.pop('quality',None)
+    r['label']=label
+    if label in ('Brilliant','Great','Miss'):
+        r['quality']='Best' if r['san']==r['best'] else ordinary_grade(r['loss'])
+        return
+    engine=r.get('engine',{})
+    if (label not in ('Best','Excellent','Good') or r['loss']>=5 or len(defenses)<2 or
+            r.get('table') or not engine.get('checked') or engine.get('uncertain') or
+            abs(r['cp'])>350 or b.is_castling(m) or b.legal_moves.count()<2):return
+    c=played_position(b,m)
+    fork=b.piece_type_at(m.from_square)!=chess.KING and len(hard_targets(c,m.to_square))>=2
+    if not (fork or loose_offer(b,m)) or c.legal_moves.count()<4:return
+    first,second=defenses[:2]
+    gap=(prob(first[0])-prob(second[0]))*(1 if c.turn else -1)
+    if gap<15:return
+    reply=c.parse_uci(first[1][0])
+    if reply.to_square==m.to_square or c.is_capture(reply) or c.gives_check(reply):return
+    other=c.parse_uci(second[1][0])
+    r.update(label='Tricky',quality=label,trap=f'{c.san(reply)} is the key defense. Choosing {c.san(other)} instead costs about {round(gap)} percentage points of winning chances.')
+
 def classify(b,m,lines,after,book,previous,confirmed=False):
     cp,pv,mate=lines[0]
     sign=1 if b.turn else -1
@@ -468,7 +497,6 @@ def classify(b,m,lines,after,book,previous,confirmed=False):
     tactical=gap>=10 or any(b.is_capture(x) or b.gives_check(x) for x in (m,pv[0]))
     offered=loose_offer(b,m)
     c=played_position(b,m)
-    fork=sum(VALUES[c.piece_type_at(s)]>=3 for s in c.attacks(m.to_square) if c.color_at(s)==c.turn)>=2
     if c.is_checkmate():label='Best'
     elif not best and cp*sign>=-90000 and after*sign < -90000:label='Blunder' if loss>=20 else 'Mistake'
     elif not best and cp*sign>90000 and after*sign<=90000:label='Miss'
@@ -477,8 +505,7 @@ def classify(b,m,lines,after,book,previous,confirmed=False):
     elif best and gap>=14 and len(lines)>1: label='Great'
     elif best: label='Best'
     elif previous>=10 and p>=65 and q<56: label='Miss'
-    elif 2<=loss<10 and (fork or offered): label='Tricky'
-    else: label=next(name for limit,name in [(2,'Excellent'),(5,'Good'),(10,'Inaccuracy'),(20,'Mistake'),(101,'Blunder')] if loss<limit)
+    else: label=ordinary_grade(loss)
     return label,round(loss,2),tactical,round(max(0,min(100,103.1668*math.exp(-.04354*loss)-3.1668)),1)
 
 def verification_plan(positions,moves,baseline,n,book):
@@ -622,6 +649,8 @@ def review(parsed,n,progress,prefix=None,prior=None,job=None,inspect=False):
         label,loss,tactic,acc=classify(b,m,lines,estimate,book[i],rows[-1]['loss'] if rows else prior[-1]['loss'] if prior else 0,checked and offer.get('holds',False) and not engine_info['uncertain'])
         r.update(label=label,loss=loss,tactic=tactic,acc=acc)
         end_verdict(b,m,pv[0],r)
+        r['defenses']=[[cp,pv[:1]] for cp,pv,_ in follow['lines'][:2] if pv]
+        special_grade(b,m,r,r['defenses'])
         rows.append(r)
     data['analysis']['tablebase']=sum('table' in r for r in rows)
     if child.is_game_over():data['result']=child.result()
@@ -648,6 +677,15 @@ header>div{padding:10px 3%;max-width:1390px}main{width:min(96%,calc(max(480px,va
 aside{height:max(610px,calc(var(--size) + 130px));min-height:0;border-radius:14px}.tabs button{padding:12px 0}
 #content{padding:12px 17px;gap:9px;font-size:13px}.opening{margin:0 0 5px;color:var(--lime);font-weight:600}.brief{line-height:1.35;color:#ddd}.graph{height:clamp(53px,8vh,88px)}
 .grid{row-gap:4px}.score{font-size:18px;padding:3px}.labels,.divider{border-top:1px solid var(--line);padding-top:6px}.labels{row-gap:1px}.labels button{font-weight:620;padding:0}.labels i{width:18px;height:18px;font:bold 12px Arial}.labels strong{font-size:14px}
+.duo{--badge:20px;display:inline-flex;flex:none;position:relative;isolation:isolate;width:calc(1.76 * var(--badge));height:var(--badge);vertical-align:middle}
+.duo i,.sq .duo i{position:absolute;inset:0 auto auto 0;width:var(--badge);height:var(--badge);font-size:calc(.66 * var(--badge));pointer-events:none}
+.duo i:first-child{left:43%;transform:rotate(16deg) scale(.94)}
+.duo i:last-child{box-shadow:0 0 0 1.5px #242726,1px 1px 3px #10131266}
+.sq .duo{--badge:max(15px,3.65cqw);position:absolute;top:3%;right:3%;z-index:2;pointer-events:none}
+.sq .duo i:last-child{box-shadow:0 0 0 .24cqw #fff,0 .18cqw .45cqw #1115}
+.moves .duo{--badge:18px}
+.moves button{padding-inline:clamp(3px,1vw,10px);gap:3px}
+@media(max-width:410px){.moves .duo{--badge:16px}.moves button{font-size:12px;padding-inline:2px}}
 i svg,.sq i svg{width:80%;height:80%;position:static;filter:none}
 .mini{row-gap:1px}.skill{background:none;padding:2px;font-size:13px;color:#d4dcd3}.metrics{row-gap:10px}.metrics .skill{background:#353a36;margin:0 3px;padding:5px}
 .actions button{flex:1;padding:11px 3px}.actions{position:sticky;bottom:-12px;background:var(--panel);padding:5px 0 9px}
@@ -690,7 +728,7 @@ main:has(#stage[hidden]){display:block;max-width:470px;margin-top:12vh}main:has(
 #content{min-height:0;scrollbar-width:thin}#content .graph[role=slider]:focus-visible{outline:2px solid var(--lime);outline-offset:2px}
 .moves button:focus-visible{outline-offset:-3px}button:focus-visible{position:relative;z-index:5}
 #board .sq small{font-size:2.2cqw;text-shadow:0 1px 1px #fff2}#board .sq:not(.dark) small,#editBoard .sq:not(.dark) small{color:#426036}#board .sq.dark small,#editBoard .sq.dark small{color:#fbfff4;text-shadow:0 1px 2px #143a1b}
-@media(max-width:560px){header>div{display:grid;grid-template-columns:1fr auto auto auto;gap:5px}.brand{grid-row:1;grid-column:1;padding-left:2px}header .logo,header .push{display:none}header .primary{grid-row:2;grid-column:1/-1}#jobBtn:not([hidden]){grid-row:3;grid-column:1/-1}header button{padding:8px}#stage .sq i{font-size:3.2cqw;width:4.8cqw;height:4.8cqw}.plan small{font-size:11px}.row{min-width:0}#pos{font-size:12px;min-width:64px}.person{font-size:13px}.avatar{width:28px;height:28px}.person small{font-size:11px}}
+@media(max-width:560px){header>div{display:grid;grid-template-columns:1fr auto auto auto;gap:5px}.brand{grid-row:1;grid-column:1;padding-left:2px}header .logo,header .push{display:none}header .primary{grid-row:2;grid-column:1/-1}#jobBtn:not([hidden]){grid-row:3;grid-column:1/-1}header button{padding:8px}#stage .sq>i{font-size:3.2cqw;width:4.8cqw;height:4.8cqw}.plan small{font-size:11px}.row{min-width:0}#pos{font-size:12px;min-width:64px}.person{font-size:13px}.avatar{width:28px;height:28px}.person small{font-size:11px}}
 @media(prefers-reduced-motion:reduce){#eval div{transition:none}}
 .statHead{font-size:16px;margin-top:10px;padding-top:12px;border-top:1px solid var(--line)}.sampleNum,.sample{background:none;text-align:left;color:var(--lime)}.sampleNum{padding:4px 1px;margin:0 3px;background:#2c3530;font-variant-numeric:tabular-nums}.sample{color:var(--ink);justify-content:start;flex:1;min-width:0;padding:10px}.sample small{display:block;font-size:12px;margin-top:3px}.sample i{flex:none}
 #measure{width:min(94vw,460px)}#measureInfo{margin:14px 0}#measureList>.row{border-top:1px solid var(--line);gap:5px}#measureList .turn{font-size:13px;padding:6px}.fullMetric{grid-column:1/-1}.metrics strong{font-variant-numeric:tabular-nums}
@@ -812,8 +850,13 @@ main:has(#stage[hidden]){display:block;max-width:470px;margin-top:12vh}main:has(
 <script>
 const $=id=>document.getElementById(id),esc=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;')
 const icons={Brilliant:['!!','#20bfa5'],Great:['!','#749abc'],Tricky:['!?','#7c65ed'],Book:['<svg viewBox="0 0 24 24"><path fill="white" d="M1 4Q7 3 11 6V22Q6 19 1 20ZM23 4Q17 3 13 6V22Q18 19 23 20Z"/></svg>','#d7a27a'],Best:['★','#82b74a'],Excellent:['<svg viewBox="0 0 24 24"><path fill="white" d="M2 10H6V21H2ZM8 10Q14 6 14 1Q18 0 17 8H22Q24 8 21 19Q20 23 8 20Z"/></svg>','#82b74a'],Good:['✔','#99b978'],Inaccuracy:['?!','#f6c633'],Mistake:['?','#ffa24f'],Miss:['✖','#ff7168'],Blunder:['??','#f94430']}
-const why={Brilliant:'A top engine move that appears to offer material while keeping a playable position.',Great:'The runner-up gives up at least 14 percentage points of winning chances.',Tricky:'A fork or material offer that gives the opponent a difficult decision.',Book:'This move follows a known opening line.',Best:'Stockfish’s first choice at this search depth.',Excellent:'Very close to the engine’s choice.',Good:'A playable move with a small concession.',Inaccuracy:'A small slip. Compare your move with the engine line.',Mistake:'The opponent has a strong reply here.',Miss:'A chance to capitalize on the previous error slipped away.',Blunder:'A large swing in the opponent’s favor.'}
+const why={Brilliant:'A top engine move that appears to offer material while keeping a playable position.',Great:'The runner-up gives up at least 14 percentage points of winning chances.',Tricky:'A sound fork or offer with a quiet defense. The next reply loses at least 15 percentage points.',Book:'This move follows a known opening line.',Best:'Stockfish’s first choice at this search depth.',Excellent:'Very close to the engine’s choice.',Good:'A playable move with a small concession.',Inaccuracy:'A small slip. Compare your move with the engine line.',Mistake:'The opponent has a strong reply here.',Miss:'A chance to capitalize on the previous error slipped away.',Blunder:'A large swing in the opponent’s favor.'}
 const badge=l=>'<i title="'+l+'" style="background:'+icons[l][1]+'">'+icons[l][0]+'</i>'
+const gradeName=r=>r.quality?r.label+' · '+r.quality:r.label
+function gradeBadge(r){
+ if(!r.quality)return badge(r.label)
+ return '<span class="duo" role="img" aria-label="'+gradeName(r)+'" title="'+gradeName(r)+'">'+badge(r.quality)+badge(r.label)+'</span>'
+}
 let game, pieces, at=0, flip=false, tab=0, timer
 const rows=()=>game?.rows||[], current=()=>rows()[at-1], sideName=s=>s?'Black':'White', num=r=>r.num+(r.side?'... ':'. ')+r.san
 const score=c=>Math.abs(c)>90000?(c>0?'White mates':'Black mates'):Math.abs(c)>=19000?(c>0?'White wins':'Black wins'):(c>0?'+':'')+(c/100).toFixed(2)
@@ -1078,6 +1121,7 @@ function testEnding(i){
 function note(r){
  let guide=!preview&&cfg.arrows!='hide'&&r.solution!=r.uci&&r.label!='Book'?'<div class="guide"><span>➜ Best</span>'+(r.red?.length?'<span>➜ '+(r.red.length>1?'Captures':'Reply')+'</span>':'')+'</div>':''
  let message=r.reason||r.warning||why[r.label]
+ if(r.quality)message=(r.quality=='Best'?'Stockfish’s first choice. ':'Stockfish grades this move '+r.quality+'. ')+message
  return '<div class="note"><div class="row"><b>'+esc(r.theme||r.phase)+'</b><span class="push"></span>'+guide+'</div><p>'+esc(message)+'</p>'+(r.lesson?'<p class="lesson">'+esc(r.lesson)+'</p>':'')+tableNote(r)+(r.situation&&!r.forced?'<p class="effect">'+esc(r.situation)+'</p>':'')+'</div>'
 }
 function planButton(p,i,active=false){
@@ -1190,7 +1234,7 @@ function inspectMeasure(n){
  $('measureInfo').textContent=info
  $('measureList').innerHTML=group.map(r=>{
   const index=rows().indexOf(r)
-  return '<div class="row"><button class="sample" onclick="visitExample('+index+',false)">'+badge(r.label)+'<span>'+num(r)+'<small>'+esc(r.theme)+' · '+r.acc+'%'+(r.seconds!=null?' · '+r.seconds+'s':'')+(r.clockBefore!=null?' · '+r.clockBefore+'s left':'')+'</small></span></button><button class="turn push" onclick="visitExample('+index+',true)">Practice</button></div>'
+  return '<div class="row"><button class="sample" onclick="visitExample('+index+',false)">'+gradeBadge(r)+'<span>'+num(r)+'<small>'+esc(r.theme)+' · '+r.acc+'%'+(r.seconds!=null?' · '+r.seconds+'s':'')+(r.clockBefore!=null?' · '+r.clockBefore+'s left':'')+'</small></span></button><button class="turn push" onclick="visitExample('+index+',true)">Practice</button></div>'
  }).join('')
  $('measure').showModal();$('measure').scrollTop=0
 }
@@ -1244,7 +1288,7 @@ function stats(){
  (clocks?inspect('Low time moves',timeText,r=>r.lowTime===true)+inspect('Low time accuracy',timeText+' Excludes forced moves and theory.',r=>decision(r)&&r.lowTime===true,average)+inspect('Other timed accuracy',timeText+' Excludes forced moves and theory.',r=>decision(r)&&r.lowTime===false,average):''):'<p class="fullMetric muted">No move times in this PGN. Include clock or elapsed-time comments to compare pace and accuracy.</p>')+
  section('Position averages')+mean('Center squares held','center')+mean('King zone under attack','pressure')+mean('Space · squares','space')+mean('Isolated pawns','isolated')+mean('Doubled pawns','doubled')+mean('Pinned enemies','pins')+'</div>'+
  '<small>Position averages use the board after each move. Center counts attacked squares among d4, e4, d5 and e5. The king zone counts adjacent squares attacked by the opponent. Space counts attacked squares on the opposing half.</small>'+
- estimated()+'<details><summary>How scores work</summary>Stockfish 19 · '+game.nodes+' base nodes per position. '+(game.analysis?game.analysis.verified+' positions checked deeper, '+game.analysis.nodes.toLocaleString()+' nodes total. '+(game.analysis.tablebase?game.analysis.tablebase+' decisions checked with Syzygy. ':'')+(game.analysis.captures||game.analysis.trades?(game.analysis.captures||0)+' sacrifice captures and '+(game.analysis.trades||0)+' recapture lines checked separately. ':''):'Saved review with fixed depth. ')+ 'Accuracy blends arithmetic and harmonic means (5-point offset) of move scores based on winning chance lost. Game estimates use both sides’ decisions in a separate model fitted on 1,240,744 player results. Game-only estimates averaged 216 points of absolute error with clocks and 235 without on 29,154 results. The move estimate uses decision quality, earlier play by both sides, timing, exchanges and position difficulty. It estimates player strength on a Lichess scale. Players at many levels can find the same move. The engine gap is the difference in winning chances between the two top candidates.<br>Built-in models used 30,631,171 decisions from February–December 2025 Lichess archives. On 720,946 January 2026 decisions from held-out players, move estimates averaged 222 points of absolute error with clocks and 236 without. The estimates use approximate clock data and can be less reliable for a short game. UltraBullet, unknown speeds, daily games, custom standard positions and the first 20 plies are excluded. For Chess960, castle by moving the king onto its rook.<br>Centipawn loss is capped at 1,000 per move. Center control counts attacked central squares. King pressure counts adjacent squares attacked by the opponent. Critical decisions have a 10-point winning chance gap between the two best moves.<br>Opening covers ten moves. Endgame begins at 20 or fewer non-pawn material points excluding kings. Tactics include forcing moves, forks and critical decisions. Strategy covers quiet middlegame moves. Space counts attacked squares in enemy territory. Pawn, pin and space values are averages after each move. Ahead and behind use a one-pawn advantage or deficit.</details>'
+ estimated()+'<details><summary>How scores work</summary>Paired badges show the special label in front and the ordinary engine grade behind. Each move counts once under its front badge. Stockfish 19 · '+game.nodes+' base nodes per position. '+(game.analysis?game.analysis.verified+' positions checked deeper, '+game.analysis.nodes.toLocaleString()+' nodes total. '+(game.analysis.tablebase?game.analysis.tablebase+' decisions checked with Syzygy. ':'')+(game.analysis.captures||game.analysis.trades?(game.analysis.captures||0)+' sacrifice captures and '+(game.analysis.trades||0)+' recapture lines checked separately. ':''):'Saved review with fixed depth. ')+ 'Accuracy blends arithmetic and harmonic means (5-point offset) of move scores based on winning chance lost. Game estimates use both sides’ decisions in a separate model fitted on 1,240,744 player results. Game-only estimates averaged 216 points of absolute error with clocks and 235 without on 29,154 results. The move estimate uses decision quality, earlier play by both sides, timing, exchanges and position difficulty. It estimates player strength on a Lichess scale. Players at many levels can find the same move. The engine gap is the difference in winning chances between the two top candidates.<br>Built-in models used 30,631,171 decisions from February–December 2025 Lichess archives. On 720,946 January 2026 decisions from held-out players, move estimates averaged 222 points of absolute error with clocks and 236 without. The estimates use approximate clock data and can be less reliable for a short game. UltraBullet, unknown speeds, daily games, custom standard positions and the first 20 plies are excluded. For Chess960, castle by moving the king onto its rook.<br>Centipawn loss is capped at 1,000 per move. Center control counts attacked central squares. King pressure counts adjacent squares attacked by the opponent. Critical decisions have a 10-point winning chance gap between the two best moves.<br>Opening covers ten moves. Endgame begins at 20 or fewer non-pawn material points excluding kings. Tactics include forcing moves, forks and critical decisions. Strategy covers quiet middlegame moves. Space counts attacked squares in enemy territory. Pawn, pin and space values are averages after each move. Ahead and behind use a one-pawn advantage or deficit.</details>'
 }
 function coach(){return '<div style="margin:auto;text-align:center"><h1>AI</h1><p>Coming soon</p></div>'}
 const providers=['chesscom','lichess','google']
@@ -1593,7 +1637,7 @@ function board(){
  if(flip)cells.reverse()
  $('board').innerHTML=cells.map((p,i)=>{
  let x=i%8,y=i>>3,f='abcdefgh'[flip?7-x:x],rank=flip?1+y:8-y,key=f+rank,end=r?.uci.slice(2,4)==key
- return '<div data-key="'+key+'" role="button" aria-label="'+key+' '+pieceText(p)+'" aria-pressed="false" tabindex="'+(i==0?'0':'-1')+'" class="sq '+((x+y)%2?'dark ':'')+(end||r?.uci.slice(0,2)==key?'active':'')+'">'+(!x?'<small>'+rank+'</small>':'')+(y==7?'<small class="file">'+f+'</small>':'')+(pieces[p]||'')+(end&&r?.label&&!training?badge(r.label):'')+'</div>'
+ return '<div data-key="'+key+'" role="button" aria-label="'+key+' '+pieceText(p)+(end&&r?.label&&!training?' '+gradeName(r):'')+'" aria-pressed="false" tabindex="'+(i==0?'0':'-1')+'" class="sq '+((x+y)%2?'dark ':'')+(end||r?.uci.slice(0,2)==key?'active':'')+'">'+(!x?'<small>'+rank+'</small>':'')+(y==7?'<small class="file">'+f+'</small>':'')+(pieces[p]||'')+(end&&r?.label&&!training?gradeBadge(r):'')+'</div>'
  }).join('')
  if(game?.position&&!r)arrows({...game.suggestion,uci:'',label:'Best'})
  else arrows(r)
@@ -1637,9 +1681,9 @@ function jump(l){let i=rows().findIndex((r,j)=>j>=at&&r.label==l);if(i<0)i=rows(
 function moves(){
  let r=reviewMove(),list=''
  rows().forEach((x,i)=>{if(!i||!x.side)list+='<div><small>'+x.num+'.</small>'+(!i&&x.side?'<span></span>':'')
- list+='<button aria-label="'+num(x)+' '+x.label+'" aria-current="'+(i+1==at?'step':'false')+'" class="'+(i+1==at?'selected':'')+'" onclick="go('+(i+1)+')">'+x.san+badge(x.label)+'</button>'
+ list+='<button aria-label="'+num(x)+' '+gradeName(x)+'" aria-current="'+(i+1==at?'step':'false')+'" class="'+(i+1==at?'selected':'')+'" onclick="go('+(i+1)+')">'+x.san+gradeBadge(x)+'</button>'
  if(x.side||i==rows().length-1)list+='</div>'})
- return (game.variant=='Chess960'?'<small>Chess960 · Castle by moving the king onto its rook.</small>':'')+graph()+(r?'<h2 class="row">'+badge(r.label)+num(r)+' · '+r.label+'<small class="push">'+score(r.before)+' → '+score(r.cp)+'</small></h2>'+explain(r):'<h2>Starting position</h2>')+'<div class="moves">'+list+'</div><div class="row actions"><button onclick="retry()">Practice</button>'+(r&&!r.terminal&&isSlip(r)?'<button id="findReply" title="Switch sides and find the strongest response" onclick="practiceLine(0,\'reply\')">Find reply</button>':'')+'<button class="primary" onclick="nextError()" '+(slipList().some(x=>x!==current())?'title="Review slips · '+slipSide()+'"':'disabled title="No other slips for this selection"')+'>Next slip →</button></div>'
+ return (game.variant=='Chess960'?'<small>Chess960 · Castle by moving the king onto its rook.</small>':'')+graph()+(r?'<h2 class="row">'+gradeBadge(r)+num(r)+' · '+r.label+'<small class="push">'+score(r.before)+' → '+score(r.cp)+'</small></h2>'+explain(r):'<h2>Starting position</h2>')+'<div class="moves">'+list+'</div><div class="row actions"><button onclick="retry()">Practice</button>'+(r&&!r.terminal&&isSlip(r)?'<button id="findReply" title="Switch sides and find the strongest response" onclick="practiceLine(0,\'reply\')">Find reply</button>':'')+'<button class="primary" onclick="nextError()" '+(slipList().some(x=>x!==current())?'title="Review slips · '+slipSide()+'"':'disabled title="No other slips for this selection"')+'>Next slip →</button></div>'
 }
 let branch=[],training=null,selected='',drag=null,busy=false,version=0
 const displayed=()=>training?{board:training.fen.split(' ')[0],uci:'',text:sideName(training.side)+' to play',next:training.choices}:preview?previewBoard():branch.at(-1)||focusMove||current()
@@ -1703,7 +1747,7 @@ async function playMove(move){
 function variationView(){
  let r=branch.at(-1)
  return '<h2>Explore a line</h2><p>From '+(current()?num(current()):game.position?'the setup':'the start')+' · '+branch.map(x=>x.seed?x.san:num(x)).join(' ')+'</p>'+
- (r?'<h2 class="row">'+badge(r.label)+num(r)+' · '+r.label+'<small class="push">'+score(r.before)+' → '+score(r.cp)+'</small></h2>'+explain(r):'')+
+ (r?'<h2 class="row">'+gradeBadge(r)+num(r)+' · '+r.label+'<small class="push">'+score(r.before)+' → '+score(r.cp)+'</small></h2>'+explain(r):'')+
  '<p>'+(busy?'Stockfish is evaluating…':r?.terminal?'Game over · '+r.terminal:'Play another response on the board.')+'</p><small>Adaptive 30k search. Your saved game stays unchanged.</small><div class="row"><button onclick="undoLine()" '+(busy?'disabled':'')+'>Undo</button><button class="primary" onclick="go(at,1)">'+(game.position?'Reset line':'Return to game')+'</button></div>'+(game.position&&branch.length&&!busy?'<div class="row"><button onclick="studyPGN(false)">Export PGN</button><button onclick="studyPGN(true)">Review this line</button></div>':'')
 }
 function undoLine(){if(!busy){branch.pop();while(branch.at(-1)?.seed)branch.pop();render()}}
@@ -2081,7 +2125,7 @@ def annotated_game(g):
         if m.uci()!=r['uci']:raise ValueError('The saved review and its game differ.')
         main=node.add_main_variation(m)
         if r['label'] in nags:main.nags.add(nags[r['label']])
-        note=' '.join(v for v in (r['label']+'.',r['reason'],r.get('lesson',''),r.get('situation',''),r.get('endNote','')) if v)
+        note=' '.join(v for v in (r['label']+(' ('+r['quality']+')' if r.get('quality') else '')+'.',r['reason'],r.get('lesson',''),r.get('situation',''),r.get('endNote','')) if v)
         if r.get('engine',{}).get('uncertain'):note+=' Provisional grade.'
         main.comment=note.replace('{','(').replace('}',')')
         if r.get('mate')!=0 and (abs(r['cp'])<=90000 or r.get('mate') is not None):
@@ -3041,7 +3085,11 @@ def annotate(b,r,prior,tc,speed,local):
         r['recapture']=b.is_capture(previous)
         b.push(previous)
     r['fork']=not b.is_castling(m) and b.piece_type_at(m.from_square)!=chess.KING and len(hard_targets(played_position(b,m),m.to_square))>=2
+    special_grade(b,m,r,r.get('defenses',[]))
     coach_position(b,m,best,r)
+    if r['label']=='Miss' and not r.get('quality'):
+        r['quality']=ordinary_grade(r['loss'])
+    if r['label']=='Tricky' and r.get('trap'):r['lesson']=r['trap']
     if r.get('table'):
         r['endNote']=table_words(r)
         story=pawn_ending(b,m,best,r['table'])
@@ -3095,7 +3143,10 @@ def enrich(g):
     g.setdefault('speed',speed_name(g.get('tc','?')))
     g.setdefault('variant','Chess960' if b.chess960 else 'Standard')
     local=local_candidate() if settings().get('model')=='local' else {}
-    for i,r in enumerate(g['rows']): annotate(b,r,g['rows'][:i],g.get('tc','?'),g['speed'],local)
+    for i,r in enumerate(g['rows']):
+        if 'defenses' not in r and i+1<len(g['rows']):
+            r['defenses']=g['rows'][i+1].get('candidates',[])[:2]
+        annotate(b,r,g['rows'][:i],tc,g['speed'],local)
     g['botGame']=bot_headers(pgn.headers)
     g['performance']=[game_prediction(g,i) for i in range(2)]
     return g
