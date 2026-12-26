@@ -529,8 +529,9 @@ main:has(#stage[hidden]){display:block;max-width:470px;margin-top:12vh}main:has(
 @media(prefers-reduced-motion:reduce){#eval div{transition:none}}
 .statHead{font-size:16px;margin-top:10px;padding-top:12px;border-top:1px solid var(--line)}.sampleNum,.sample{background:none;text-align:left;color:var(--lime)}.sampleNum{padding:4px 1px;margin:0 3px;background:#2c3530;font-variant-numeric:tabular-nums}.sample{color:var(--ink);justify-content:start;flex:1;min-width:0;padding:10px}.sample small{display:block;font-size:12px;margin-top:3px}.sample i{flex:none}
 #measure{width:min(94vw,460px)}#measureInfo{margin:14px 0}#measureList>.row{border-top:1px solid var(--line);gap:5px}#measureList .turn{font-size:13px;padding:6px}.fullMetric{grid-column:1/-1}.metrics strong{font-variant-numeric:tabular-nums}
+#filterReviews{width:100%;margin:14px 0}#history,#fileDialog{width:min(94vw,490px)}#fileDialog .wide{margin-top:16px}#saved{margin-top:9px}.reviewFile{display:flex;border-top:1px solid var(--line);align-items:center}.reviewFile .openSaved{display:flex;flex:1;align-items:flex-start;text-align:left;min-width:0;background:transparent;flex-direction:column;gap:4px;padding:13px 6px;overflow-wrap:anywhere}.reviewFile .openSaved:hover,.reviewFile .reviewTools:hover{background:#353a36}.reviewFile .reviewTools{padding:10px;letter-spacing:2px}#fileDialog h2{overflow-wrap:anywhere}#localWarning{padding:12px 4%;background:#493828;color:#ffe3c5}#historyNotice{margin:4px 0}
 </style>
-<header><div><span class="logo" id="logo"></span><span class="brand">Knight<b>note</b></span><span class="push"></span><span class="engine">Stockfish 19 · Local</span><button id="jobBtn" hidden onclick="jobButton()">Analyzing…</button><button id="gamesBtn" hidden onclick="openGames()">Games</button><button onclick="library()">History</button><button onclick="preferences()">Settings</button><button class="primary" onclick="openImport()">＋ New game</button></div></header>
+<header><div><span class="logo" id="logo"></span><span class="brand">Knight<b>note</b></span><span class="push"></span><span class="engine">Stockfish 19 · Local</span><button id="jobBtn" hidden onclick="jobButton()">Analyzing…</button><button id="gamesBtn" hidden onclick="openGames()">Games</button><button onclick="library()">History</button><button onclick="preferences()">Settings</button><button class="primary" onclick="openImport()">＋ New game</button></div></header><p id="localWarning" hidden role="alert"></p>
 <main><section><div class="person" id="topPlayer"></div><div id="stage"><div id="eval"></div><div id="board" role="group" aria-describedby="boardInstructions" aria-label="Chess position"></div>
 <span class="srOnly" id="boardInstructions">Arrow keys move between squares. Enter or Space selects a piece or destination. Escape clears a selection.</span><span role="status" id="boardLive" class="srOnly"></span></div><div class="person" id="bottomPlayer"></div><nav id="controls"></nav></section>
 <aside><div class="tabs" id="tabs"></div><div id="content"></div><div id="actionsBar"></div></aside></main>
@@ -552,7 +553,21 @@ main:has(#stage[hidden]){display:block;max-width:470px;margin-top:12vh}main:has(
 <label>Play type<select id="gameKind"><option value="human">Human game</option><option value="practice">Bot practice</option><option value="test">Bot testing</option></select></label>
 <p class="muted">This groups the game in Local progress. Changing the group keeps the original PGN and provider’s information.</p>
 <p role="alert" id="manageError"></p><div class="row wrap"><button onclick="manageOne('export')">Export PGN</button><button class="danger" onclick="manageOne('remove')">Delete local copy</button><button class="primary push" onclick="manageOne('kind')">Save</button></div></dialog>
-<dialog id="history"><div class="row"><h2>Game history</h2><button class="push" onclick="$('history').close()">✕</button></div><p>Saved on this computer</p><label class="row"><input type="checkbox" style="flex:none;width:auto" id="mine">My games only</label><button onclick="if(game)exportPGN()">Export current PGN</button><div id="due"></div><div id="saved"></div></dialog>
+<dialog id="history" aria-labelledby="historyTitle">
+ <div class="row"><h2 id="historyTitle">Game history</h2><button class="push" onclick="$('history').close()" aria-label="Close history">✕</button></div>
+ <p id="historyNotice" role="status" class="danger"></p>
+ <input type="search" id="filterReviews" placeholder="Search player, opening or speed" aria-label="Search reviews">
+ <div class="row wrap"><label class="row"><input type="checkbox" style="flex:none;width:auto" id="mine">My games only</label><button id="exportCurrent" class="turn push" onclick="if(game)exportPGN()">Export current PGN</button></div>
+ <div id="due"></div><small id="savedCount"></small> <small>· Saved locally</small><div id="saved"></div>
+</dialog>
+<dialog id="fileDialog" aria-labelledby="reviewFileTitle">
+ <div class="row"><h2 id="reviewFileTitle"></h2><button class="push" aria-label="Close review options" onclick="$('fileDialog').close()">✕</button></div>
+ <small id="fileInfo"></small>
+ <button class="wide primary" data-file="annotated">Download coach PGN</button>
+ <p>Includes the game, explanations, evaluations and suggested lines. Uses White and Black as names. Source comments, dates, game links, ratings and clocks are omitted. The moves may still identify a public game.</p>
+ <button class="wide" data-file="original">Download original PGN</button><small>Includes the original game details and comments.</small>
+ <button class="wide danger" data-file="remove">Delete saved review</button><p id="fileMessage" role="alert" class="danger"></p>
+</dialog>
 <dialog id="settings"><div class="row"><h1>Settings</h1><button class="push" onclick="$('settings').close()">✕</button></div>
 <div class="tabs"><button id="pref0" onclick="panel(0)">General</button><button id="pref1" onclick="panel(1)">Accounts</button><button id="pref2" onclick="panel(2)">Report a bug</button></div><div id="panel0"><p><a style="color:var(--lime)" href="/">Knightnote</a> · Drag this link to your bookmarks bar.</p><h3>Local profile</h3><p class="muted">Match player names in your PGNs. Reviews are shared by this computer’s OS account.</p>
 <input id="optalias" placeholder="Your player name"><input id="optother" placeholder="Other chess username">
@@ -1032,14 +1047,14 @@ function accounts(){
  $('connect').onclick=async()=>{
   let name=$('optchesscom').value.trim()
   if(!name||name.length>80)return $('authmsg').textContent='Enter a Chess.com username first.'
-  await storePrefs();accounts();$('authmsg').textContent='Username saved for local matching.'
+  if(!await storePrefs())return;accounts();$('authmsg').textContent='Username saved for local matching.'
  }
- for(let b of $('accounts').querySelectorAll('[data-login]'))b.onclick=async()=>{await storePrefs();await login(b.dataset.login)}
+ for(let b of $('accounts').querySelectorAll('[data-login]'))b.onclick=async()=>{if(await storePrefs())await login(b.dataset.login)}
  for(let b of $('accounts').querySelectorAll('[data-unlink]'))b.onclick=async()=>{
   let k=b.dataset.unlink
   if(!confirm('Disconnect '+labels[k]+' on this device? Your saved games will remain.'))return
   if(k=='chesscom')$('optchesscom').value=''
-  await storePrefs({unlink:k});accounts();$('authmsg').textContent='Disconnected.'
+  if(!await storePrefs({unlink:k}))return;accounts();$('authmsg').textContent='Disconnected.'
  }
 }
 async function preferences(n=0){
@@ -1053,10 +1068,11 @@ async function preferences(n=0){
 async function storePrefs(o={}){
  for(let k of fields)o[k]=$('opt'+k).value.trim()
  for(let k of ['chesscom','lichess'])for(let use of ['Match','History','Sync'])o[k+use]=$(k+use).checked?'on':'off'
- cfg=await request('/settings',o);updateGames()
+ try{cfg=await request('/settings',o);updateGames();return true}
+ catch(e){alert(e.message);return false}
 }
 async function applySettings(){
- let changed=cfg.model!=$('optmodel').value;await storePrefs();$('depth').value=cfg.depth;$('settings').close()
+ let changed=cfg.model!=$('optmodel').value;if(!await storePrefs())return;$('depth').value=cfg.depth;$('settings').close()
  if(game&&changed&&!game.position){
   let refreshed=await request('/rescore',{raw:game.raw})
   if(refreshed){game=refreshed;resetPlay()}
@@ -1132,7 +1148,8 @@ function progressSettings(){
  $('progressDialog').close();$('games').close();preferences().then(()=>$('optcontext').focus())
 }
 async function openSource(key,ply){
- let data=await request('/game/'+key)
+ let data
+ try{data=await request('/game/'+key)}catch(e){alert(e.message);return}
  for(let id of ['progressDialog','games','history'])$(id).close()
  game=data;flip=!!perspective()
  go(ply==null?0:ply+1,ply==null?0:1)
@@ -1250,17 +1267,66 @@ async function fetchGames(opts={}){
  }catch(e){if(ticket==shelfTicket)$('gStatus').textContent=e.message}
 }
 function filterGames(){shelfPage=0;fetchGames()}
+let savedItems=[]
 async function library(){
- stop();let all=await request('/library')
+ stop()
+ $('historyNotice').textContent=''
+ try{
+  let data=await request('/reviews')
+  savedItems=data.items
+  if(data.skipped)$('historyNotice').textContent=data.skipped+' unreadable file'+(data.skipped==1?' was':'s were')+' skipped. The original files are unchanged.'
+ }catch(e){$('historyNotice').textContent=e.message;savedItems=[]}
  function show(){
- let names=namesFor('History')
- let a=$('mine').checked?all.filter(g=>g.players.some(p=>names.includes(p.name.toLowerCase()))):all
- $('saved').innerHTML=a.map(g=>'<button class="wide" onclick="loadGame(\''+g.key+'\')">'+g.players.map(p=>esc(p.name)).join(' vs ')+' · '+esc(g.result)+'<small>'+esc(g.tc)+'</small></button>').join('')||'No matching games. Check your accounts in Settings.'
+  let names=namesFor('History'),term=$('filterReviews').value.trim().toLowerCase()
+  let a=savedItems.filter(g=>(!$('mine').checked||g.players.some(p=>names.includes(p.name.toLowerCase())))&&(!term||[g.opening,g.speed,g.tc,...g.players.map(p=>p.name)].some(s=>String(s).toLowerCase().includes(term))))
+  $('savedCount').textContent=a.length+' review'+(a.length==1?'':'s')
+  $('saved').innerHTML=a.map(g=>{
+   let i=savedItems.indexOf(g)
+   let names=g.players.map(p=>esc(p.name)).join(' vs ')
+   return '<div class="reviewFile"><button class="openSaved" data-saved="'+i+'"><span>'+names+' <small>· '+esc(g.result)+'</small></span><small>'+esc(g.opening)+' · '+esc(g.speed)+' · '+Math.ceil(g.count/2)+' moves</small></button><button class="turn reviewTools" data-tools="'+i+'" aria-label="Review options">•••</button></div>'
+  }).join('')||'<p>'+(savedItems.length?'No reviews match this filter.':'Reviews appear here after analysis.')+'</p>'
+  $('saved').querySelectorAll('[data-saved]').forEach(b=>b.onclick=()=>loadGame(savedItems[+b.dataset.saved].key))
+  $('saved').querySelectorAll('[data-tools]').forEach(b=>b.onclick=()=>reviewTools(savedItems[+b.dataset.tools]))
  }
+ $('filterReviews').oninput=show
  $('mine').onchange=show;show()
- $('history').showModal();duePractice()
+ $('exportCurrent').disabled=!game
+ if(!$('history').open)$('history').showModal()
+ try{await duePractice()}catch(e){$('due').textContent=e.message}
 }
-async function loadGame(key){game=await request('/game/'+key);$('history').close();flip=!!perspective();go(0,0)}
+async function loadGame(key){
+ try{let data=await request('/game/'+key);$('history').close();game=data;flip=!!perspective();go(0,0)}
+ catch(e){$('historyNotice').textContent=e.message}
+}
+function reviewTools(g){
+ $('reviewFileTitle').textContent=g.players.map(p=>p.name).join(' vs ')
+ $('fileInfo').textContent='Reviewed '+new Date(g.stamp*1000).toLocaleDateString()+' · '+g.opening
+ $('fileMessage').textContent=''
+ $('fileDialog').showModal()
+ for(let b of $('fileDialog').querySelectorAll('[data-file]')){
+  b.onclick=async()=>{
+   const action=b.dataset.file
+   if(action=='remove'&&!confirm('Delete this saved review and its practice queue entries? Your separate Games archive stays on this device.'))return
+   b.disabled=true
+   try{
+    let result=await request('/review-action',{key:g.key,action})
+    if(action=='remove'){
+     let selected=game?.position?previousGame?.game:game
+     if(selected&&await reviewKey(selected.raw)==g.key){
+      if(game.position)previousGame={game:null,at:0,tab:0,flip:false}
+      else{game=null;go(0,0)}
+     }
+     $('fileDialog').close();await library()
+    }else downloadPGN(result.raw,action=='annotated'?'knightnote-review.pgn':'knightnote.pgn')
+   }catch(e){$('fileMessage').textContent=e.message}
+   finally{b.disabled=false}
+  }
+ }
+}
+async function reviewKey(raw){
+ let hash=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(raw))
+ return [...new Uint8Array(hash)].map(n=>n.toString(16).padStart(2,'0')).join('')
+}
 const path=d=>'<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="'+d+'"/></svg>'
 function arrows(r){
  if(!r||training||preview||r.solution==r.uci||!r.solution||r.label=='Book'||cfg.arrows=='hide')return
@@ -1511,8 +1577,8 @@ function leavePractice(){
  flip=training.returnFlip;go(training.returnAt,1)
 }
 function exportPGN(){if(game.position)return studyPGN(false);downloadPGN(game.raw)}
-function downloadPGN(raw){
- const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([raw],{type:'application/x-chess-pgn'}));a.download='knightnote.pgn';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)
+function downloadPGN(raw,name='knightnote.pgn'){
+ const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([raw],{type:'application/x-chess-pgn'}));a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)
 }
 function isSlip(r){return !r.forced&&r.label!='Book'&&(r.loss>=5||['Mistake','Blunder','Miss'].includes(r.label))}
 function slipColor(){return cfg.slips=='mine'?perspective():['0','1'].includes(cfg.slips)?Number(cfg.slips):null}
@@ -1608,7 +1674,7 @@ async function benchmark(){
  }catch(e){$('benchResult').textContent=e.message}
  finally{$('bench').disabled=false}
 }
-async function init(){let d=await request('/init');pieces=d.pieces;$('logo').innerHTML=pieces.n;game=d.game;googleReady=d.googleReady;cfg=d.settings;updateGames();$('depth').value=cfg.depth||30000;if(game)flip=!!perspective();render();if(location.hash=='#settings'){window.history.replaceState(null,'','/');preferences(1);return}
+async function init(){let d=await request('/init');if(d.warnings?.length){$('localWarning').textContent=d.warnings.join(' ');$('localWarning').hidden=false}pieces=d.pieces;$('logo').innerHTML=pieces.n;game=d.game;googleReady=d.googleReady;cfg=d.settings;updateGames();$('depth').value=cfg.depth||30000;if(game)flip=!!perspective();render();if(location.hash=='#settings'){window.history.replaceState(null,'','/');preferences(1);return}
  if(d.busy||d.paused){waiting=!!d.busy;showJob(d);if(d.busy)poll()}}
 init()
 </script></html>"""
@@ -1619,30 +1685,133 @@ DATA.mkdir(mode=0o700,exist_ok=True)
 HISTORY=DATA/'reviews'
 HISTORY.mkdir(exist_ok=True)
 CONFIG=DATA/'settings.json'
-GOOGLE=DATA/'google-desktop.json'
 def save(path,obj):
-    temp=path.with_suffix('.tmp')
-    temp.write_text(json.dumps(obj))
-    temp.replace(path)
+    # Concurrent writes must never share the same temporary file.
+    temp=path.with_name('.'+path.name+'.'+secrets.token_hex(8)+'.tmp')
+    try:
+        with temp.open('x',encoding='utf-8') as handle:
+            if not WIN:temp.chmod(0o600)
+            json.dump(obj,handle,allow_nan=False)
+            handle.flush()
+            os.fsync(handle.fileno())
+        temp.replace(path)
+    finally:temp.unlink(missing_ok=True)
+
 def remember(g):
     key=hashlib.sha256(g['raw'].encode()).hexdigest()
     save(HISTORY/(key+'.json'),g)
-def settings():
-    return json.loads(CONFIG.read_text()) if CONFIG.exists() else {}
-def library():
-    out=[]
-    for f in sorted(HISTORY.glob('*.json'),key=lambda x:x.stat().st_mtime,reverse=True):
-        g=json.loads(f.read_text())
-        out.append(dict(key=f.stem,players=g['players'],result=g['result'],opening=g['opening'],tc=g.get('tc','?')))
-    return out
+
+OPTIONS={'depth':tuple(str(x) for x in BUDGETS),'side':('auto','0','1'),'input':('both','click','drag'),
+         'model':('builtin','local'),'arrows':('show','hide'),'bar':('show','hide'),'context':('on','off'),
+         'speed':('450','950','1800'),'anchor':('on','off'),'slips':('both','mine','0','1')}
+CONFIG_ALERT='Settings could not be read. Your file is untouched. Restore ~/.knightnote/settings.json or move it to a backup before saving new settings.'
+def settings(strict=False):
+    if not CONFIG.exists():return {}
+    try:
+        cfg=json.loads(CONFIG.read_text(encoding='utf-8'))
+        if not isinstance(cfg,dict):raise ValueError()
+        for k in ('alias','chesscom','other','lichess','google'):
+            if k in cfg and not isinstance(cfg[k],str):raise ValueError()
+        for key,values in OPTIONS.items():
+            if key in cfg:
+                if str(cfg[key]) not in values:cfg.pop(key)
+                else:cfg[key]=str(cfg[key])
+        return cfg
+    except (OSError,ValueError):
+        if strict:raise ValueError(CONFIG_ALERT)
+        return {}
+
+def warnings():
+    notes=[]
+    try:settings(strict=True)
+    except ValueError:notes.append(CONFIG_ALERT)
+    if archive_warning:notes.append(archive_warning)
+    if PAUSE_FILE.exists() and not pending_review():notes.append('The unfinished review could not be read. Back up review-in-progress.json before starting another review.')
+    return notes
+
+def review_file(key):
+    if not isinstance(key,str) or not re.fullmatch(r'[0-9a-f]{64}',key):raise ValueError('Invalid review identifier.')
+    return HISTORY/(key+'.json')
+
+def read_review(key,full=False):
+    f=review_file(key)
+    try:
+        g=json.loads(f.read_text(encoding='utf-8'))
+        if hashlib.sha256(g['raw'].encode()).hexdigest()!=key or not g['rows'] or len(g['players'])!=2:raise ValueError()
+        if not isinstance(g['rows'],list) or any(not isinstance(p['name'],str) for p in g['players']):raise ValueError()
+        if full:return enrich(g)
+        return g
+    except (OSError,KeyError,ValueError,TypeError,IndexError,AttributeError,AssertionError,OverflowError):
+        raise ValueError('This local review is unavailable or incomplete. Other reviews are still accessible.') from None
+
+def library(details=False):
+    out=[];skipped=0
+    for f in HISTORY.glob('*.json'):
+        try:
+            g=read_review(f.stem)
+            out.append(dict(key=f.stem,players=g['players'],result=g['result'],opening=g['opening'],tc=g.get('tc','?'),
+                stamp=int(f.stat().st_mtime),count=len(g['rows']),speed=g.get('speed',speed_name(g.get('tc','?')))))
+        except (OSError,KeyError,ValueError,TypeError,AttributeError):skipped+=1
+    out.sort(key=lambda x:x['stamp'],reverse=True)
+    return dict(items=out,skipped=skipped) if details else out
+
+def annotated_game(g):
+    # Rebuild from the actual main line. Source comments may include names
+    # and links. Private profile, archive and timing data are excluded.
+    source=chess.pgn.read_game(io.StringIO(g['raw']))
+    b=source.board()
+    export=chess.pgn.Game()
+    export.setup(b)
+    if b.chess960:
+        export.headers.update(Variant='Chess960',FEN=b.shredder_fen(),SetUp='1')
+    export.headers.update(Event='Knightnote review',White='White',Black='Black',Annotator='Knightnote and Stockfish 19')
+    export.headers['Result']=g['result'] if g['result'] in ('1-0','0-1','1/2-1/2') else '*'
+    if re.fullmatch(r'[0-9]+([+][0-9]+)?',g.get('tc','')):export.headers['TimeControl']=g['tc']
+    node=export
+    nags={'Great':1,'Brilliant':3,'Tricky':5,'Inaccuracy':6,'Mistake':2,'Blunder':4}
+    for m,r in zip(source.mainline_moves(),g['rows'],strict=True):
+        if m.uci()!=r['uci']:raise ValueError('The saved review and its game differ.')
+        main=node.add_main_variation(m)
+        if r['label'] in nags:main.nags.add(nags[r['label']])
+        note=' '.join(v for v in (r['label']+'.',r['reason'],r.get('lesson',''),r.get('situation','')) if v)
+        if r.get('engine',{}).get('uncertain'):note+=' Provisional grade.'
+        main.comment=note.replace('{','(').replace('}',')')
+        if r.get('mate')!=0 and (abs(r['cp'])<=90000 or r.get('mate') is not None):
+            value=chess.engine.Mate(r['mate']) if r.get('mate') is not None else chess.engine.Cp(r['cp'])
+            main.set_eval(chess.engine.PovScore(value,chess.WHITE),depth=r.get('engine',{}).get('replyDepth') or None)
+        if r['solution']!=r['uci'] and r['label']!='Book':
+            tip=node
+            for step in r['plans'][0]['steps'][:6]:
+                x=chess.Move.from_uci(step[0])
+                tip=tip.add_variation(x)
+                if tip.parent is node:tip.comment='Stockfish suggestion.'
+        node=main
+    return str(export)+'\n'
+
+def review_action(req):
+    key=req['key'];f=review_file(key)
+    if req['action'] in ('original','annotated'):
+        annotated=req['action']=='annotated'
+        g=read_review(key,annotated)
+        return dict(raw=annotated_game(g) if annotated else g['raw'])
+    if req['action']!='remove':raise ValueError('Unknown review action.')
+    with lock:
+        if state['busy']:raise ValueError('Pause or finish the review first.')
+        g=read_review(key)
+        with database() as db:
+            db.execute('DELETE FROM retries WHERE review=?',(key,))
+            if state['game'] and state['game']['raw']==g['raw']:
+                LAST.unlink(missing_ok=True)
+                state['game']=None
+            f.unlink()
+    return dict(removed=True)
 
 # OAuth authorization code with PKCE. Keep verifier in memory, discard tokens.
 pending={}
 def auth_start(provider):
-    google=provider=='google'
-    if provider!='lichess': raise ValueError('Unknown provider')
-    if google and not GOOGLE.is_file(): raise ValueError('Google sign-in unavailable. Use a local profile or Lichess.')
-    client=json.loads(GOOGLE.read_text())['installed'] if google else {'client_id':'knightnote-local'}
+    if provider!='lichess':raise ValueError('Only Lichess sign-in is available.')
+    settings(strict=True)
+    client={'client_id':'knightnote-local'}
     nonce=secrets.token_urlsafe(32)
     verifier=secrets.token_urlsafe(48)
     redirect=URL+'/callback/'+provider
@@ -1650,23 +1819,20 @@ def auth_start(provider):
     pending[nonce]=(time.monotonic(),provider,client,verifier,redirect)
     args=dict(response_type='code',client_id=client['client_id'],redirect_uri=redirect,state=nonce,
         code_challenge_method='S256',code_challenge=base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip('='))
-    if google: args['scope']='openid profile'
-    return ('https://accounts.google.com/o/oauth2/v2/auth?' if google else 'https://lichess.org/oauth?')+urllib.parse.urlencode(args)
+    return 'https://lichess.org/oauth?'+urllib.parse.urlencode(args)
 def callback(path):
     req=urllib.parse.urlsplit(path)
     params=urllib.parse.parse_qs(req.query)
     started,provider,client,verifier,redirect=pending.pop(params['state'][0])
     if time.monotonic()-started>600 or URL+req.path!=redirect: raise ValueError()
-    google=provider=='google'
     args=dict(client_id=client['client_id'],code=params['code'][0],code_verifier=verifier,grant_type='authorization_code',redirect_uri=redirect)
-    if google: args['client_secret']=client['client_secret']
-    endpoint='https://oauth2.googleapis.com/token' if google else 'https://lichess.org/api/token'
+    endpoint='https://lichess.org/api/token'
     token=json.load(urllib.request.urlopen(endpoint,urllib.parse.urlencode(args).encode(),timeout=12))['access_token']
-    endpoint='https://openidconnect.googleapis.com/v1/userinfo' if google else 'https://lichess.org/api/account'
+    endpoint='https://lichess.org/api/account'
     profile=json.load(urllib.request.urlopen(urllib.request.Request(endpoint,headers={'Authorization':'Bearer '+token}),timeout=12))
     with lock:
-        cfg=settings()
-        cfg[provider]=profile.get('name',profile['sub']) if google else profile['username']
+        cfg=settings(strict=True)
+        cfg[provider]=profile['username']
         save(CONFIG,cfg)
 
 def extra(b,m,top,lines):
@@ -2490,7 +2656,7 @@ def pending_review():
 
 def restore_game():
     try:return enrich(json.loads(LAST.read_text())) if LAST.exists() else None
-    except (KeyError,ValueError,TypeError,OSError,IndexError):return None
+    except (KeyError,ValueError,TypeError,OSError,IndexError,AttributeError,AssertionError,OverflowError):return None
 
 def job_title(parsed):
     return ' vs '.join(p['name'] for p in parsed[2]['players'])[:150]
@@ -2726,12 +2892,9 @@ import sqlite3, datetime, contextlib
 ARCHIVE=DATA/'games.sqlite3'
 @contextlib.contextmanager
 def database():
+    if archive_warning:raise ValueError(archive_warning)
     with contextlib.closing(sqlite3.connect(ARCHIVE,timeout=10)) as db:
         with db: yield db
-with database() as db:
-    db.execute('CREATE TABLE IF NOT EXISTS games (account TEXT,id TEXT,stamp INTEGER,info TEXT,pgn TEXT,PRIMARY KEY(account,id))')
-    db.execute('CREATE INDEX IF NOT EXISTS dates ON games(account,stamp)')
-    db.execute('CREATE TABLE IF NOT EXISTS sync (account TEXT PRIMARY KEY,finished INTEGER)')
 jobs={}
 job_lock=threading.Lock()
 def account(provider):
@@ -2811,7 +2974,19 @@ def upgrade_archive():
                     row.update(valid=True,end=b.board_fen(),moves=(len(line)+1)//2,opening='Chess960')
                 except ValueError:pass
             db.execute('UPDATE games SET info=? WHERE account=? AND id=?',(json.dumps(row),account_id,key))
-upgrade_archive()
+archive_warning=''
+try:
+    with database() as db:
+        db.execute('CREATE TABLE IF NOT EXISTS games (account TEXT,id TEXT,stamp INTEGER,info TEXT,pgn TEXT,PRIMARY KEY(account,id))')
+        db.execute('CREATE INDEX IF NOT EXISTS dates ON games(account,stamp)')
+        db.execute('CREATE TABLE IF NOT EXISTS sync (account TEXT PRIMARY KEY,finished INTEGER)')
+        db.execute('CREATE TABLE IF NOT EXISTS context_off (account TEXT,game TEXT,PRIMARY KEY(account,game))')
+        db.execute('CREATE TABLE IF NOT EXISTS game_kind(account TEXT,game TEXT,kind TEXT,PRIMARY KEY(account,game))')
+        db.execute('CREATE TABLE IF NOT EXISTS removed(account TEXT,game TEXT,PRIMARY KEY(account,game))')
+        db.execute('CREATE TABLE IF NOT EXISTS retries(review TEXT,ply INTEGER,streak INTEGER,due INTEGER,PRIMARY KEY(review,ply))')
+    upgrade_archive()
+except (OSError,sqlite3.Error,KeyError,TypeError,ValueError):
+    archive_warning='Could not open the local archive. Games and the practice queue are unavailable. PGN review still works. Back up ~/.knightnote/games.sqlite3 before repairing it.'
 
 def remote(url,accept='application/json'):
     headers={'User-Agent':'Knightnote/0.4 (+https://github.com/Annabit214/Knightnote)','Accept':accept}
@@ -2853,8 +3028,6 @@ def sync_games(provider,key,name,last):
     except Exception as ex:job['status']='Sync interrupted. Saved games are available. Retry with Refresh.'
     finally:job['busy']=False
 
-with database() as db:
-    db.execute('CREATE TABLE IF NOT EXISTS context_off (account TEXT,game TEXT,PRIMARY KEY(account,game))')
 
 def context_flags():
     cfg=settings()
@@ -2864,10 +3037,6 @@ def context_flags():
 
 # Only completed local reviews count towards progress. Match both players,
 # initial board and every ply. Ignore ambiguous matches and duplicate reviews.
-with database() as db:
-    db.execute('CREATE TABLE IF NOT EXISTS game_kind(account TEXT,game TEXT,kind TEXT,PRIMARY KEY(account,game))')
-    db.execute('CREATE TABLE IF NOT EXISTS removed(account TEXT,game TEXT,PRIMARY KEY(account,game))')
-    db.execute('CREATE TABLE IF NOT EXISTS retries(review TEXT,ply INTEGER,streak INTEGER,due INTEGER,PRIMARY KEY(review,ply))')
 
 def game_kind(db,key,game):
     found=db.execute('SELECT kind FROM game_kind WHERE account=? AND game=?',(key,game['id'])).fetchone()
@@ -2930,7 +3099,7 @@ def progress_report(req):
                 own=[(i,r) for i,r in enumerate(rows) if r['side']==side]
                 if not own:continue
                 mistakes=[dict(ply=i,move=str(r['num'])+('…' if side else '.')+r['san'],theme=r['theme'],skill=r['bestTheme'],loss=r['loss'])
-                          for i,r in own if not r['forced'] and r['label']!='Book' and (r['loss']>=5 or r['label']=='Miss')]
+                          for i,r in own if not r['forced'] and r['label']!='Book' and (r['loss']>=5 or r['label'] in ('Miss','Mistake','Blunder'))]
                 reports.append(dict(key=f.stem,opponent=g['players'][1-side]['name'],side=side,stamp=info.get('stamp') or 0,speed=speed,
                                     variant=info.get('variant','Standard'),accuracy=[r['acc'] for i,r in own],mistakes=mistakes))
             except (OSError,KeyError,IndexError,TypeError,ValueError):continue
@@ -2947,7 +3116,7 @@ def practice_log(req):
                 try:
                     g=json.loads(f.read_text());r=g['rows'][ply]
                     due.append(dict(key=key,ply=ply,streak=streak,due=when,num=r['num'],side=r['side'],opening=g['opening']))
-                except (ValueError,IndexError,KeyError):continue
+                except (ValueError,IndexError,KeyError,TypeError,OSError):continue
             return dict(items=due)
         if req.get('action')=='forget':
             db.execute('DELETE FROM retries WHERE review=? AND ply=?',(req['key'],req['ply']))
@@ -3072,13 +3241,13 @@ class Server(BaseHTTPRequestHandler):
             self.send_response(204)
             self.end_headers()
         elif self.path=='/': self.send(HTML)
-        elif self.path=='/flags':self.send(context_flags())
+        elif self.path=='/flags':self.send({} if archive_warning else context_flags())
         elif self.path=='/models':self.send(list(local_candidate()))
-        elif self.path=='/library': self.send(library())
+        elif self.path in ('/library','/reviews'):self.send(library(self.path=='/reviews'))
         elif re.fullmatch('/game/[0-9a-f]{64}',self.path):
-            f=HISTORY/(self.path[6:]+'.json')
-            self.send(enrich(json.loads(f.read_text())) if f.exists() else dict(error='Review unavailable'))
-        elif self.path=='/init': self.send(dict(state,googleReady=GOOGLE.is_file(),settings=settings(),pieces=pieces))
+            try:self.send(read_review(self.path[6:],True))
+            except ValueError as e:self.send(dict(error=str(e)),400)
+        elif self.path=='/init': self.send(dict(state,googleReady=False,settings=settings(),warnings=warnings(),pieces=pieces))
         elif self.path=='/state':self.send(state.copy())
         elif self.path=='/progress':self.send({k:v for k,v in state.copy().items() if k!='game'})
         else: self.send_error(404)
@@ -3088,12 +3257,13 @@ class Server(BaseHTTPRequestHandler):
             self.send({})
             threading.Thread(target=self.server.shutdown).start()
             return
-        if self.path not in ('/analyze','/settings','/auth','/variation','/games','/rescore','/archive-action','/focus','/benchmark','/report','/practice','/manage','/line','/position','/exercise'): return self.send_error(404)
+        if self.path not in ('/analyze','/settings','/auth','/variation','/games','/rescore','/archive-action','/focus','/benchmark','/report','/practice','/manage','/line','/position','/exercise','/review-action'): return self.send_error(404)
         try:
             size=int(self.headers['Content-Length'])
             if not 0<size<=(5000000 if self.path=='/archive-action' else 500000):
                 raise ValueError('Import up to 5 MB of bot games at once.' if self.path=='/archive-action' else 'Choose a single game under 500 KB.')
             req=json.loads(self.rfile.read(size))
+            if self.path=='/review-action':return self.send(review_action(req))
             if self.path=='/rescore':
                 f=HISTORY/(hashlib.sha256(req['raw'].encode()).hexdigest()+'.json')
                 if not f.exists():return self.send(None)
@@ -3114,14 +3284,18 @@ class Server(BaseHTTPRequestHandler):
             if self.path=='/auth': return self.send(dict(url=auth_start(req['provider'])))
             if self.path=='/settings':
                 with lock:
-                    cfg=settings()
+                    cfg=settings(strict=True)
                     for key in ('alias','chesscom','other','side','depth','speed','bar','input','model','arrows','context','anchor','slips'):
-                        if key in req: cfg[key]=str(req[key])[:80]
-                    for provider in ('google','lichess','chesscom'):
+                        if key in req:
+                            val=str(req[key]).strip()[:80]
+                            if key in OPTIONS and val not in OPTIONS[key]:raise ValueError('Invalid option for '+key+'.')
+                            if key=='chesscom' and val and not re.fullmatch('[A-Za-z0-9_-]{1,80}',val):raise ValueError('Enter a Chess.com username, without the website address.')
+                            cfg[key]=val
+                    for provider in ('lichess','chesscom'):
                         for use in ('Match','History','Sync'):
                             k=provider+use
                             if req.get(k) in ('on','off'): cfg[k]=req[k]
-                    if req.get('unlink') in ('google','lichess','chesscom'): cfg.pop(req['unlink'],None)
+                    if req.get('unlink') in ('lichess','chesscom'): cfg.pop(req['unlink'],None)
                     save(CONFIG,cfg)
                 return self.send(cfg)
             self.send(review_control(req))
