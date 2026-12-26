@@ -12,9 +12,9 @@ last.json under ~/Library/Caches/Knightnote (macOS) or ~/.cache/Knightnote.
 Optional Lichess sign-in via PKCE. Games caches public archives in
 ~/.knightnote/games.sqlite3. Google sign-in is planned.
 Sign-in identifies a profile only. No tokens saved. No remote PGN uploads.
-Calibration: aggregate bins from the first 40 MiB of database.lichess.org
-standard January 2025 (CC0), games with evals, >=25 annotated plies and
-base + 40 increments >=180 seconds. 8,762 games. Game rating is exploratory. Move ratings validated separately.
+Calibration: Lichess CC0 position records, Feb–Dec 2025 training, Jan 2026
+holdout with a separate player bucket. 30,631,171 training moves and
+1,240,744 player-game records. Approximate, independent of chess websites.
 """
 import base64, hashlib, io, json, math, os, platform, re, shutil, subprocess
 import sys, tarfile, threading, urllib.request, webbrowser, zipfile, zlib
@@ -144,7 +144,8 @@ def parse(raw):
     players=[dict(name=h[c] if h[c]!='?' else c,elo=h.get(c+'Elo','')) for c in ['White','Black']]
     tc=h.get('TimeControl','?')
     increment=int(tc.split('+')[1]) if re.fullmatch(r'\d+\+\d+',tc) else 0
-    times=[None,None]
+    initial_time=int(tc.split('+')[0]) if re.fullmatch(r'([0-9]+)([+][0-9]+)?',tc) else None
+    times=[initial_time,initial_time]
     spent=[]
     for i,node in enumerate(game.mainline()):
         now=node.clock()
@@ -430,7 +431,7 @@ main:has(#stage[hidden]){display:block;max-width:470px;margin-top:12vh}main:has(
 <div class="tabs"><button id="pref0" onclick="panel(0)">General</button><button id="pref1" onclick="panel(1)">Accounts</button><button id="pref2" onclick="panel(2)">Report a bug</button></div><div id="panel0"><p><a style="color:var(--lime)" href="/">Knightnote</a> · Drag this link to your bookmarks bar.</p><h3>Local profile</h3><p class="muted">Match player names in your PGNs. Reviews are shared by this computer’s OS account.</p>
 <input id="optalias" placeholder="Your player name"><input id="optother" placeholder="Other chess username">
 <label>Review perspective<select id="optside"><option value="auto">Match my name, otherwise winner or White</option><option value="0">White</option><option value="1">Black</option></select></label>
-<label>Move rating model<select id="optmodel"><option value="builtin">Built-in</option><option value="local">Local models when available</option></select></label><small id="modelInfo"></small><label>Default search<select id="optdepth"><option value="6000">Quick</option><option value="30000">Balanced</option><option value="150000">Deep</option><option value="500000">Expert</option></select></label>
+<label>Game rating<select id="optanchor"><option value="on">Include PGN rating when available</option><option value="off">Game only · Lichess scale</option></select></label><label>Move rating model<select id="optmodel"><option value="builtin">Built-in</option><option value="local">Local models when available</option></select></label><small id="modelInfo"></small><label>Default search<select id="optdepth"><option value="6000">Quick</option><option value="30000">Balanced</option><option value="150000">Deep</option><option value="500000">Expert</option></select></label>
 <button onclick="benchmark()" id="bench">Test this computer</button><small id="benchResult" role="status">Measure Stockfish speed for a suggested search setting.</small>
 <label>Move pieces<select id="optinput"><option value="both">Click or drag</option><option value="click">Click then click</option><option value="drag">Drag only</option></select></label><label>Playback<select id="optspeed"><option value="1800">Slow</option><option value="950">Normal</option><option value="450">Fast</option></select></label>
 <label>Local progress<select id="optcontext"><option value="off">Off</option><option value="on">Use included reviews for practice suggestions</option></select></label><small>Only matched games you include are used. Human games, bot practice and bot tests are kept separate.</small><label>Engine arrows<select id="optarrows"><option value="show">Show suggestions and threats</option><option value="hide">Hide arrows</option></select></label><label>Evaluation bar<select id="optbar"><option value="show">Show</option><option value="hide">Hide</option></select></label>
@@ -465,16 +466,25 @@ function average(a){
  return ((mean+harmonic)/2).toFixed(1)
 }
 function rating(a,i){
- if(a.length<8)return '—'
- let knots=[74.3,75.88,77.74,79.65,80.62,82.37,83.61,84.58,85.84,87.76,88.89,89.06],v=+average(a)
- let k=knots.findIndex(x=>x>=v),est=k<0?2700:k==0?500:500+200*(k-1+(v-knots[k-1])/(knots[k]-knots[k-1]))
+ let p=game.performance?.[i]
+ if(!p)return '—'
  let prior=+game.players[i].elo,w=a.length/(a.length+40)
- if(prior>0&&prior<4000)est=w*est+(1-w)*prior
- return '~'+Math.round(est/25)*25
+ let score=cfg.anchor!='off'&&prior>0&&prior<4000?w*p.value+(1-w)*prior:p.value
+ return '≈ '+Math.round(score/25)*25
+}
+function estimated(){
+ let summary=(game.performance||[]).map((p,i)=>{
+  if(!p)return '<p>'+sideName(i)+' needs at least eight moves after move 10 from a supported starting position and speed.</p>'
+  let anchor=+game.players[i].elo
+  return '<p><b>'+sideName(i)+'</b> · Game-only estimate '+p.value+' on the Lichess scale · '+p.format+' · '+(p.clock?'with clocks':'without clocks')+'. Average error on '+p.validation.toLocaleString()+' held-out player results was '+p.mae+' points. '+(cfg.anchor!='off'&&anchor>0&&anchor<4000?'Played like also gives the PGN rating of '+anchor+' a weight of 40 moves.':'')+'</p>'
+ }).join('')
+ return '<details class="estimates"><summary>Game rating and uncertainty</summary>'+summary+'<p>Played like is a rough guide for this game. Rating pools differ. The benchmark tends to overestimate beginners and underestimate experts. PGN weighting is a heuristic. It has no independent error estimate.</p></details>'
 }
 function cohort(r){
- if(!r.elo)return '<small>'+(r.forced?'Only legal move':r.label=='Book'?'Opening theory':r.phase=='Opening'?'No individual rating in the opening':'No rating · needs 10 full moves and a supported speed')+'</small>'
- return '<div class="brief"><b class="green">Move rating ≈ '+r.elo+'</b> · Lichess scale<br><small>'+(r.mae?'Typical error ≈ '+r.mae+' points':'Provisional · unvalidated format')+' · '+r.source+' · '+(r.clockModel?'clock included':'without clock')+'</small><br>Similar positions · '+r.risk+'% slip rate<br><small>'+r.choices.length+' legal moves · '+r.gap+' point gap between the top two</small></small></div>'
+ if(r.elo==null)return '<small>'+(r.forced?'Only legal move':r.label=='Book'?'Opening theory':r.phase=='Opening'?'No individual rating in the opening':'No estimate for this speed or starting position')+'</small>'
+ return '<p><b class="green">Move estimate ≈ '+r.elo+' · Lichess scale</b><br>'+esc(r.source)+' · '+(r.clockModel?'with clock':'without clock')+' · average error '+r.mae+' points'+(r.error80?'. 80% of test errors fell within about '+r.error80+' points.':'')+'</p>'+
+ '<p>In similar positions, players lost at least five points of winning chances '+r.risk+'% of the time. Here there were '+r.choices.length+' legal moves and a '+r.gap+' point gap between the top two.</p>'+
+ '<p>One move is weak evidence. Estimates often run high below 1200 and low above 2000.'+(r.beginnerBias?' In this group, the model averaged '+r.beginnerBias+' points high below 1200.':'')+'</p>'
 }
 const chance=c=>100/(1+Math.exp(-.00368208*c))
 function perspective(){
@@ -596,13 +606,13 @@ function stats(){
  count('Only legal move',r=>r.forced)+count('Recaptures',r=>r.recapture)+
  metric('Clocked moves',a=>a.filter(r=>r.seconds!=null).length)+metric('Mean think time',a=>{let t=a.filter(r=>r.seconds!=null);return t.length?(t.reduce((s,r)=>s+r.seconds,0)/t.length).toFixed(1)+'s':'—'})+
  metric('When ahead',(a,i)=>average(a.filter(r=>r.before*(i?-1:1)>100)))+metric('When behind',(a,i)=>average(a.filter(r=>r.before*(i?-1:1)<-100)))+mean('Space · squares','space')+mean('Isolated pawns','isolated')+mean('Doubled pawns','doubled')+mean('Pinned enemies','pins')+metric('Endgame result',(a,i)=>!a.some(r=>r.phase=='Endgame')||game.result=='*'?'—':game.result=='1/2-1/2'?'Draw':game.result==(i?'0-1':'1-0')?'Win':'Loss')+'</div>'+
- '<details><summary>How scores work</summary>Stockfish 19 · '+game.nodes+' nodes per position. Accuracy blends arithmetic and harmonic means (5-point offset) of move scores based on winning chance lost. Played like compares accuracy against 8,762 analyzed Lichess games from January 2025, using 200-point groups with at least 50 player results. PGN ratings get 40 moves of prior weight. Different rating pools and one-game variance make this approximate. The move estimate combines decision quality with earlier play, timing, checks, exchanges and difficulty. It estimates a player rating on the Lichess scale. It does not say which rating is required to find a move. Difficulty uses the share of comparable positions where the player lost at least five percentage points of winning chances. Groups reflect the evaluation, captures, check and the last opponent error. Stockfish’s gap measures how much the second choice costs, in percentage points.<br>Training used 2,042,932 decisions from the January 2025 Lichess archive. On 514,544 decisions from held-out players, mean absolute error was 274 points with clocks and 281 without. One move is weak evidence. Built-in Bullet and Chess960 estimates are provisional. UltraBullet, unknown speeds, daily games and the first 20 plies are excluded. For Chess960, castle by moving the king onto its rook.<br>Centipawn loss is capped at 1,000 per move. Center control counts attacked central squares. King pressure counts adjacent squares attacked by the opponent. Critical decisions have a 10-point winning chance gap between the two best moves.<br>Opening covers ten moves. Endgame begins at 20 or fewer non-pawn material points excluding kings. Tactics include forcing moves, forks and critical decisions. Strategy covers quiet middlegame moves. Space counts attacked squares in enemy territory. Pawn, pin and space values are averages after each move. Ahead and behind use a one-pawn advantage or deficit.</details>'
+ estimated()+'<details><summary>How scores work</summary>Stockfish 19 · '+game.nodes+' base nodes per position. '+(game.analysis?game.analysis.verified+' positions checked deeper, '+game.analysis.nodes.toLocaleString()+' nodes total. ':'Saved review with fixed depth. ')+ 'Accuracy blends arithmetic and harmonic means (5-point offset) of move scores based on winning chance lost. Game estimates use a separate model fitted on 1,240,744 player results. The move estimate uses decision quality, earlier play by both sides, timing, exchanges and position difficulty. It estimates player strength on a Lichess scale. Players at many levels can find the same move. The engine gap is the difference in winning chances between the two top candidates.<br>Built-in models used 30,631,171 decisions from February–December 2025 Lichess archives. On 720,946 January 2026 decisions from held-out players, move estimates averaged 236 points of absolute error with clocks and 246 without. The estimates use approximate clock data and can be less reliable for a short game. UltraBullet, unknown speeds, daily games, custom standard positions and the first 20 plies are excluded. For Chess960, castle by moving the king onto its rook.<br>Centipawn loss is capped at 1,000 per move. Center control counts attacked central squares. King pressure counts adjacent squares attacked by the opponent. Critical decisions have a 10-point winning chance gap between the two best moves.<br>Opening covers ten moves. Endgame begins at 20 or fewer non-pawn material points excluding kings. Tactics include forcing moves, forks and critical decisions. Strategy covers quiet middlegame moves. Space counts attacked squares in enemy territory. Pawn, pin and space values are averages after each move. Ahead and behind use a one-pawn advantage or deficit.</details>'
 }
 function coach(){return '<div style="margin:auto;text-align:center"><h1>AI</h1><p>Coming soon</p></div>'}
 const providers=['chesscom','lichess','google']
 const labels={chesscom:'Chess.com',lichess:'Lichess',google:'Google'}
 const sites={chesscom:'https://www.chess.com',lichess:'https://lichess.org',google:'https://accounts.google.com'}
-const fields=['alias','chesscom','other','side','depth','speed','bar','input','model','arrows','context']
+const fields=['alias','chesscom','other','side','depth','speed','bar','input','model','arrows','context','anchor']
 let googleReady=false
 function namesFor(use){
  return [cfg.alias,cfg.other,...providers.filter(k=>cfg[k+use]!='off').map(k=>cfg[k])].filter(Boolean).map(x=>x.toLowerCase())
@@ -646,7 +656,7 @@ async function preferences(n=0){
  stop();board();accounts()
  let availability=await request('/models')
  $('modelInfo').textContent=availability.length?'Local models · '+availability.join(', '):'No local models yet. The built-in model stays active.'
- for(let k of fields)$('opt'+k).value=cfg[k]||({side:'auto',depth:30000,speed:950,bar:'show',input:'both',model:'builtin',arrows:'show',context:'off'}[k]||'')
+ for(let k of fields)$('opt'+k).value=cfg[k]||({side:'auto',depth:30000,speed:950,bar:'show',input:'both',model:'builtin',arrows:'show',context:'off',anchor:'on'}[k]||'')
  $('authmsg').textContent=''
  panel(n);$('settings').showModal()
 }
@@ -1202,10 +1212,57 @@ def factors(san,side,p,q,ply,prev,secs,base):
     bad=math.log1p(loss)
     return [1,bad,min(loss,30)/30,abs(adv),adv,cap,check,min(100,ply)/100,
         bad*abs(adv),cap*bad,check*bad,math.log1p(prev),int(base>=480),lag,lag*bad,lag*cap]
-# Lichess January 2025, 240 MiB compressed prefix, 53,926 evaluated games.
-# OLS fitted on 2,042,932 moves. Hold out usernames where CRC32(name) % 5 == 0.
-# Risk cells count 5-point chance drops, smoothed with 5 errors / 25 trials.
-COEFS,RISKS=[[[2184.639713, -10.997667, -53.673289, 237.131049, -95.698553, -21.934642, 7.59777, 851.917546, 14.70344, 6.156897, -4.467738, 8.447639, 140.313693, -646.294791, 64.656764, 97.181109, -513.49606, 7.198825, 3.685242, 33.714189, -10.462346, -788.22913, 656.551877, -11.769335, -480.938255, 31.667141, -284.911817, 7.808721, 8.037095, -0.822245, 246.620188, 40.766295], [2571.778684, -9.626745, -48.733137, 272.263401, -79.493604, -44.229146, 13.973034, 746.249384, 16.3982, 5.088019, -4.378793, 8.176349, 128.2455, -122.680959, 2.707625, 14.920275, -548.399242, 50.539065, 165.568085, -540.171373, -23.485868, 7.530705, 33.064909, -8.378944, -817.890475, 621.124316, -19.325388, -466.002645, 38.885867, -163.307344, 5.441099, 5.477457, -0.98413, 432.943989, 29.305848, -569.44507, 129.237419, -2.74267, 28.438554, 16.885073, -29.765204]], [0.264109, 0.255775, 0.098562, 0.357811, 0.362952, 0.336404, 0.503966, 0.489225, 0.437786, 0.199721, 0.166914, 0.072355, 0.240511, 0.235098, 0.248853, 0.328065, 0.32563, 0.294421, 0.226765, 0.239558, 0.135762, 0.263544, 0.311089, 0.328895, 0.343483, 0.359977, 0.308685, 0.105903, 0.124147, 0.084262, 0.123539, 0.131259, 0.160305, 0.16847, 0.175062, 0.160622, 0.2, 0.2, 0.2, 0.2, 0.2, 0.2, 0.2, 0.2, 0.2, 0.2, 0.2, 0.2, 0.2, 0.2, 0.2, 0.2, 0.2, 0.2, 0.2, 0.2, 0.2, 0.2, 0.2, 0.2, 0.2, 0.2, 0.2, 0.2, 0.2, 0.2, 0.2, 0.2, 0.2, 0.2, 0.2, 0.2, 0.167115, 0.137928, 0.11818, 0.263444, 0.226187, 0.210821, 0.408406, 0.385685, 0.38676, 0.123418, 0.112055, 0.089742, 0.191977, 0.169808, 0.165571, 0.274949, 0.269386, 0.309859, 0.154147, 0.13392, 0.107973, 0.23239, 0.226335, 0.21452, 0.310865, 0.298178, 0.302149, 0.090874, 0.088089, 0.077047, 0.133279, 0.127399, 0.179775, 0.152924, 0.164315, 0.15544, 0.051212, 0.048119, 0.022709, 0.152448, 0.138389, 0.102168, 0.332306, 0.319525, 0.278755, 0.024659, 0.02102, 0.013684, 0.097222, 0.095539, 0.107108, 0.263158, 0.255778, 0.298413, 0.04105, 0.044557, 0.027704, 0.154923, 0.131387, 0.09574, 0.316045, 0.283676, 0.201354, 0.018083, 0.01586, 0.014552, 0.052434, 0.050515, 0.066246, 0.170732, 0.143478, 0.134454]]
+# The compact models contain numeric coefficients and error summaries only.
+# Inputs mirror the overnight records. Keep support for private v1 models.
+MOVE_MODELS={"Bullet":{"coefs":[[2256.437682,-27.827845,-19.88881,659.707988,-6.663487,-22.992358,21.391945,1087.188862,14.111039,5.328123,-4.461578,-4.492014,0.0,-162.879445,101.956736,478.938486,-1005.09866,-40.787508,20.462099,58.065471,-24.64867,-566.142192,407.225217,-0.200297,-244.814191,21.407938,-762.559367,10.612243,-23.221904,-3.641495,-141.763979,-14.713563,-384.728916,295.101447,-101.779848,-4.875944,-155.411283,611.113719,-0.221077,35.197743,-5.343559,-28.106189,3.710561,41.474142,-2.2996,7.38463,18.260701,-187.1161,187.044875,-45.879734,52.432485,276.936357,-413.055948,-471.067767,-2.658453,219.130067,5.910869,-64.867697,-122.81717,-25.723955,-201.716825,7.312314,42.177253,11.72932,340.17313,-136.321745,-208.526311,-16.142611,-364.965509,-41.818253,500.0005,294.468924,-227.943607],[2184.454569,-25.187222,-2.477811,501.458172,-25.43224,-31.435997,25.366808,953.593256,15.326058,4.632217,-3.583811,-2.446055,0.0,-92.707316,2.860293,10.387797,100.361243,38.384255,265.863569,-634.462663,-38.572942,57.609281,41.621088,-16.418022,-937.331718,264.450986,-5.803416,-151.340717,25.714859,-415.370103,11.947407,-14.256704,2.721703,218.744691,-64.374741,-168.413827,-967.74205,2.231735,12.779548,-18.105514,91.54387,-369.491947,105.915307,-0.206088,3.247832,-119.907463,571.575787,0.557583,38.621236,-3.570474,-18.764363,7.171882,30.251522,1.583409,4.142628,17.646169,-361.107415,207.333502,-218.505035,-303.117157,679.1035,319.419744,274.171823,0.504012,-4.294562,2.306347,-73.408364,9.216963,0.940174,-33.024089,-264.912885,1675.831452,-34.816349,-270.779428,58.18147,458.652278,-67.707094,-273.916707,-689.699179,43.517065,62.793599,-2.990543,83.438197,3.542427,183.108396,117.233234,-283.832685,-24.144617,-54.319307,45.188541,192.964573,188.848939,-178.835021,-777.995029,-179.901585,462.650991,-26.297496,75.610152,-148.241327,-77.395648,50.130894,92.735919,-196.555009,19.160086,-309.381642,237.162329,83.841667]],"risks":[0.282108,0.282385,0.122103,0.382774,0.404015,0.386239,0.538534,0.543991,0.489533,0.209229,0.176343,0.083813,0.23591,0.253274,0.235521,0.317229,0.347489,0.349693,0.248238,0.277524,0.178618,0.28638,0.345733,0.373616,0.370988,0.408545,0.341007,0.102445,0.12285,0.091558,0.126625,0.148522,0.187879,0.166993,0.190618,0.168498,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.145739,0.13445,0.123192,0.260742,0.245073,0.243521,0.45264,0.451917,0.451756,0.107761,0.098794,0.080415,0.183665,0.177931,0.16605,0.302111,0.322694,0.362591,0.144004,0.138268,0.124527,0.23859,0.248322,0.252104,0.327179,0.352393,0.329386,0.073761,0.074187,0.064228,0.118965,0.120126,0.174888,0.156863,0.15638,0.16,0.044699,0.045725,0.031375,0.170142,0.16319,0.137412,0.432435,0.434137,0.395409,0.021362,0.021579,0.018016,0.089431,0.107008,0.131306,0.336957,0.346591,0.353881,0.034311,0.041682,0.033719,0.173261,0.163615,0.121922,0.414916,0.401408,0.282815,0.014082,0.015037,0.015469,0.076923,0.069776,0.098513,0.150376,0.162349,0.175532],"train":4462564,"without_clock":{"candidate_mae":333.98,"q80":533,"bias":533},"with_clock":{"candidate_mae":293.7,"q80":467,"bias":385}},"Blitz":{"coefs":[[2991.991436,-3.305898,-0.192807,795.411955,7.209852,-14.126881,21.430142,645.343062,6.600266,5.079535,-1.257239,-2.177089,0.0,-176.55533,-322.083346,228.127,-1214.737282,-34.719243,10.735264,53.370129,-20.740619,-615.789349,369.630321,-17.693992,-209.852217,26.5368,-1161.884856,8.285246,-19.723539,-13.17342,120.71698,-99.791123,-360.12029,504.128926,-56.781714,54.236509,391.163861,458.682598,-4.647175,8.172823,-4.852947,-26.522064,1.375644,37.691833,-16.049004,1.958146,40.83327,-89.674818,-203.58548,229.683336,439.204951,208.277614,-132.599587,-397.627041,-125.005621,50.823097,138.130781,35.892583,-437.937432,-137.87091,-28.648966,5.81234,120.011785,17.61966,459.589353,-16.378321,-450.63197,-15.539691,-260.234631,104.277189,92.015341,314.412745,-224.382636],[3268.800254,-5.935023,1.796309,783.004547,-9.086914,-30.050631,21.645504,801.666693,7.688761,3.42071,-1.329686,-1.644292,0.0,-60.056738,0.212628,17.29863,-173.496853,-248.915137,-75.9471,-1147.321902,-43.386419,22.902778,42.427264,-18.149524,-695.136033,347.681725,-21.014007,-204.149827,27.750189,-1746.886171,5.592908,-13.730057,-10.252122,230.182948,-97.736303,-119.486768,-21.015305,1.748368,23.521912,4.858911,-135.736874,-358.397611,432.457129,84.989581,35.544459,228.203163,489.195604,-4.600545,12.088712,-3.726575,-20.447345,3.203973,31.148991,-12.296923,1.54097,42.800358,-85.467552,-125.315178,170.579915,617.455204,176.315567,-14.761205,8.972063,-11.101829,124.14714,-37.149229,-10.406827,3.734982,-0.155603,-10.923762,-80.130955,519.096674,-41.347794,-313.688363,-86.887516,-47.307574,99.181156,0.088272,-654.491229,-99.199803,38.100812,4.322608,113.820088,14.045022,409.494975,107.82699,-437.918107,-22.86242,-171.264187,117.546352,56.030464,286.341094,-200.672131,56.013948,-58.734528,107.060944,-78.658088,-80.476049,69.188668,-15.986301,10.887773,22.22524,-0.841797,106.610062,-251.533944,-4.482879,10.830753]],"risks":[0.245074,0.239317,0.092047,0.344114,0.35754,0.321233,0.491821,0.48486,0.43357,0.187231,0.15397,0.065766,0.22596,0.225491,0.221676,0.288603,0.301423,0.312809,0.212563,0.225589,0.123998,0.252731,0.299758,0.330138,0.331128,0.347972,0.29697,0.095488,0.108349,0.071262,0.113718,0.139228,0.206612,0.159166,0.163745,0.15402,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.153906,0.129165,0.114892,0.250312,0.222897,0.216438,0.406253,0.386924,0.39856,0.107536,0.094866,0.084386,0.170673,0.165495,0.169678,0.26991,0.263428,0.312212,0.140492,0.124831,0.111,0.216992,0.216376,0.225557,0.297961,0.294317,0.275431,0.071665,0.072581,0.068006,0.114566,0.117653,0.137793,0.130789,0.13611,0.130751,0.06655,0.058962,0.034683,0.163914,0.153028,0.121316,0.35973,0.354697,0.318117,0.025288,0.027221,0.019935,0.09326,0.100792,0.113113,0.254118,0.27551,0.297059,0.05015,0.049085,0.033249,0.167555,0.150816,0.105173,0.336988,0.311611,0.208071,0.020385,0.02114,0.019237,0.066011,0.060888,0.069063,0.127072,0.145078,0.100193],"train":10487896,"without_clock":{"candidate_mae":272.23,"q80":436,"bias":457},"with_clock":{"candidate_mae":266.49,"q80":428,"bias":427}},"Rapid":{"coefs":[[996.170448,5.603808,-7.658388,654.592133,0.791752,-20.055692,10.002008,617.075871,-2.559452,7.308511,-1.341799,-2.748423,996.170447,222.446908,-285.551568,172.684854,-958.971149,-20.362304,3.441782,46.575524,-20.633558,-675.67192,439.929741,-23.205658,-250.67837,31.172138,-203.623521,15.432911,-18.775543,-13.774727,134.689386,-84.090363,-235.281551,481.764753,-36.571077,44.293116,338.133499,316.53507,-5.574853,2.659901,-5.509183,-22.934725,-0.900828,32.351248,-12.273544,1.996318,32.050162,-142.289587,-153.007414,163.115366,18.817298,240.745019,6.202235,-234.043597,-149.17429,-67.920338,223.011417,-23.640932,-268.39247,-149.315631,-20.639929,7.877478,111.335683,20.815942,372.18284,24.485981,-304.775801,-70.021156,-286.897835,112.41098,111.090513,288.813793,-204.088622],[1429.502634,1.354198,-5.720129,669.162109,-11.88978,-34.407795,-2.238056,343.328964,-2.406037,6.181145,-1.096407,-2.427164,1429.502635,-47.610806,1.615311,15.472624,11.850505,-185.509266,-16.157968,-923.922106,-33.387135,-3.9048,34.503804,-18.164446,-582.967767,416.93621,-28.015995,-240.800317,29.948734,-581.148516,14.929017,-12.968903,-11.808437,94.416914,-73.447404,-241.416672,168.97215,0.36499,21.875842,6.599391,-39.412391,-227.978572,445.417026,-11.135333,23.752051,284.679915,305.033901,-5.668891,4.33046,-3.615284,-16.665751,1.333815,30.425814,-11.097164,1.211907,35.045173,-126.904738,-101.844696,156.367618,109.650801,219.222588,-54.400353,-27.649642,-11.893371,61.634088,-24.193188,-13.388888,8.339613,5.625139,2.238135,9.866008,187.503933,-34.772216,-104.326298,-123.625718,-170.629551,185.418831,-40.302136,-373.665301,-124.558741,31.053857,6.223094,101.760808,18.839074,334.677536,84.49595,-167.750494,-78.741006,-211.329814,114.078753,77.672124,261.824709,-193.638904,-60.497411,-14.298553,33.21772,-78.566925,-23.456911,61.570528,39.498328,1.250787,17.989537,-324.941604,119.145413,-144.456118,43.346685,-44.473265]],"risks":[0.261946,0.244346,0.087284,0.35107,0.356758,0.318608,0.490662,0.475433,0.42023,0.197646,0.154608,0.060146,0.24082,0.237374,0.23233,0.311516,0.297713,0.309943,0.223265,0.229817,0.11886,0.264084,0.299847,0.32198,0.339561,0.347733,0.288617,0.10295,0.109692,0.065601,0.119309,0.142202,0.198391,0.169956,0.177887,0.132,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.154228,0.12433,0.11524,0.247809,0.211645,0.213412,0.392953,0.357975,0.393759,0.110201,0.091734,0.086465,0.178712,0.159737,0.166251,0.250676,0.244573,0.306572,0.140784,0.120646,0.109547,0.219624,0.205075,0.231125,0.297131,0.28066,0.275134,0.082365,0.069201,0.072812,0.118058,0.112504,0.176538,0.143536,0.137919,0.132959,0.057604,0.052148,0.034129,0.15292,0.134364,0.109872,0.344726,0.314558,0.275924,0.025167,0.02546,0.018052,0.101112,0.090597,0.114451,0.231975,0.224377,0.284071,0.041522,0.042842,0.03431,0.137554,0.14083,0.097502,0.322428,0.277129,0.177856,0.019694,0.019004,0.017571,0.058201,0.064407,0.060021,0.136054,0.115854,0.090395],"train":5997365,"without_clock":{"candidate_mae":246.18,"q80":396,"bias":431},"with_clock":{"candidate_mae":241.02,"q80":387,"bias":414}},"Classical":{"coefs":[[1079.671378,2.895904,-12.546,503.559109,29.268024,-7.150453,27.175751,448.709733,-2.781561,6.558499,1.790984,-1.486941,1079.671378,-110.400071,-146.925346,94.942116,-831.142411,-26.606689,3.228384,37.188263,-13.933744,-358.897649,293.25818,-27.009629,-161.019856,15.465217,-109.420645,13.730119,-12.942003,-6.272393,96.944844,-123.732202,-117.857992,191.971588,82.123161,4.451832,127.822689,288.755149,-3.575473,1.7867,-2.539611,-21.93068,2.613829,32.654083,-29.073377,2.081881,20.31781,-126.434731,-35.500466,141.938259,68.335913,111.327481,-71.878076,-276.334958,-87.12503,36.780347,-147.564936,69.019641,-85.613758,-117.921791,-92.627994,2.521618,122.112363,8.729784,281.512476,53.451676,-238.861449,-9.943257,-118.751278,13.774176,-23.194614,205.233954,-170.09613],[1904.762768,0.093712,-10.552321,428.046762,11.664321,-21.59768,24.566992,289.970163,-2.466363,6.154612,2.228992,-1.188563,1904.762768,-27.325456,1.695337,8.860241,-231.205563,-146.716514,61.095496,-786.884246,-31.10466,-3.598042,26.619275,-12.238282,-245.396628,285.511094,-30.196332,-159.849057,13.939442,-679.928318,8.950735,-13.519201,-7.426212,33.769427,-109.303432,-539.863209,163.543828,-0.365886,15.626874,2.068099,-24.262131,-83.524555,177.620871,96.058162,8.610288,129.014043,228.31819,-3.763145,0.132336,-1.343028,-16.690215,5.304169,30.325165,-29.559106,1.098618,22.767912,-127.297715,53.564253,164.863524,143.589154,86.306285,-110.615871,-29.747826,-4.19879,-15.30033,17.552952,14.325899,0.157839,0.896972,2.430794,7.769619,176.267706,-21.74691,-237.884963,-82.927239,133.468621,-125.364093,65.101818,-51.49238,-122.957318,-104.265998,2.727898,108.871913,12.824343,285.240576,53.57833,-200.29122,-16.735808,-94.793408,11.977516,-55.081896,190.595713,-157.916772,-21.650484,-4.436566,-0.581167,-7.515803,-8.148468,-54.355347,11.739834,-0.779979,-7.67924,-323.621905,44.876833,-5.7534,42.944664,-1.154235]],"risks":[0.245997,0.219032,0.075099,0.336445,0.333627,0.294561,0.48538,0.455753,0.403957,0.227957,0.134341,0.062142,0.207273,0.237241,0.243902,0.303523,0.298635,0.233333,0.212166,0.207543,0.112066,0.236166,0.279199,0.351064,0.332965,0.331582,0.270531,0.100649,0.086925,0.057644,0.124694,0.137705,0.227273,0.170635,0.190661,0.134615,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.141791,0.10981,0.107633,0.238803,0.199834,0.186749,0.378479,0.33179,0.351779,0.109308,0.082746,0.068113,0.168378,0.152985,0.197647,0.265625,0.22049,0.254545,0.131709,0.103188,0.106667,0.214436,0.19032,0.207071,0.293917,0.244552,0.20442,0.072516,0.070859,0.085561,0.12605,0.115023,0.171053,0.101449,0.100503,0.153846,0.056061,0.046959,0.029368,0.127046,0.11462,0.099324,0.337115,0.253533,0.239845,0.031079,0.023622,0.019423,0.130435,0.089776,0.130631,0.205128,0.210084,0.256757,0.038491,0.037066,0.029151,0.154303,0.12729,0.083333,0.27381,0.249337,0.170732,0.028103,0.020156,0.032787,0.080645,0.102151,0.075,0.206897,0.16,0.113636],"train":417727,"without_clock":{"candidate_mae":181.93,"q80":295,"bias":456},"with_clock":{"candidate_mae":178.32,"q80":290,"bias":425}},"Chess960":{"coefs":[[2146.83745,-9.14207,-13.544802,584.428126,-11.436929,6.406373,20.405671,418.024092,3.940852,2.310213,-2.299978,-0.298034,-34.981017,33.304429,-70.419011,59.926876,-831.966632,-27.173149,9.531223,31.860534,-11.653354,-140.433605,324.187186,-14.454119,-179.518259,6.979814,-234.550791,2.310422,-13.200797,0.160418,2.65345,-35.316959,-352.545804,240.031928,106.569745,30.54405,-157.304681,365.729297,-1.298114,1.786494,-4.286896,-18.584086,2.899663,23.773741,-16.135041,2.091023,13.439906,-74.790446,-84.806059,130.013875,20.076792,12.627964,-139.103875,-123.068148,-50.967457,-70.853261,-43.478353,-104.377558,-349.989261,-47.780034,27.02718,0.925878,60.825044,4.450372,266.224164,176.618553,-64.263184,-52.452409,-135.594861,-26.931019,196.530129,187.487804,-94.389766],[2092.48931,-5.879937,-7.505366,546.923146,-14.547226,1.236574,19.317291,610.936925,4.562355,2.233237,-2.726578,0.057225,-84.648649,-33.348688,1.905252,10.015623,109.09148,-106.890117,1.857678,-798.944431,-32.248719,24.045595,26.765332,-11.349392,-200.690252,333.587673,-18.152461,-185.491855,8.135703,-255.9839,1.475971,-11.834677,-1.241041,56.313682,-42.087324,-46.276515,-46.738041,-1.803627,10.019639,-4.588932,-28.21572,-355.801901,231.168308,146.256964,36.93745,-208.010092,377.710649,-1.721167,5.448521,-3.016606,-15.579557,5.887172,26.14974,-15.064184,2.155397,15.150089,-99.096062,-48.937683,88.9675,92.227035,15.967649,-72.466321,4.055177,-8.945375,1.428523,18.506537,-7.220392,6.499066,1.908265,-12.758798,-87.261404,23.192533,-13.834215,-64.623788,-58.202906,-12.281856,-45.171298,-122.207564,-391.863443,-47.876466,59.831791,0.029423,67.929027,4.416532,264.366489,201.335085,-81.23123,-52.044098,-138.25299,-24.805014,203.980817,189.375081,-93.81321,31.146514,-41.675734,110.011753,-23.099518,-22.787624,-42.384627,3.283422,0.642442,8.365958,-4.044831,32.542965,-23.090062,-5.341031,1.929736]],"risks":[0.278526,0.24802,0.093283,0.371154,0.367254,0.316552,0.503179,0.486268,0.436821,0.171179,0.155447,0.065215,0.215498,0.232554,0.219875,0.259703,0.296416,0.308217,0.236132,0.235595,0.12945,0.281729,0.315926,0.313474,0.342045,0.357685,0.298302,0.089246,0.11343,0.075306,0.116482,0.135708,0.149805,0.153693,0.152818,0.146226,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.143764,0.128911,0.107506,0.241848,0.22317,0.209196,0.403784,0.387919,0.384895,0.091438,0.092849,0.080012,0.158446,0.157038,0.165294,0.245428,0.248741,0.302055,0.133852,0.125896,0.102159,0.211912,0.216499,0.214164,0.293775,0.290987,0.274777,0.062176,0.068355,0.064197,0.102677,0.119752,0.138211,0.134784,0.145541,0.116279,0.055147,0.056259,0.033837,0.159569,0.146717,0.118087,0.379755,0.356125,0.312001,0.023388,0.026177,0.020824,0.079179,0.08835,0.109593,0.259366,0.250188,0.287288,0.041868,0.046342,0.034782,0.15254,0.14577,0.101438,0.35633,0.316159,0.231892,0.017077,0.019914,0.014741,0.05954,0.056907,0.090821,0.123711,0.128713,0.126623],"train":9265619,"without_clock":{"candidate_mae":181.95,"q80":300,"bias":514},"with_clock":{"candidate_mae":179.86,"q80":297,"bias":504}}}
+GAME_MODELS={"Bullet":{"count":204401,"test":4649,"plain":{"w":[2663.231052,-638.186387,-461.477852,60.54197,303.582451,97.309386,-516.715879,9.335562,88.405278,-122.456295,146.473279,-15.785151,137.405851,-207.814027,759.813414,-1379.2594,-36.939841,-46.411658,48.277861,100.671067,-144.152822,-179.461976,247.954483,-50.742041,-382.48551,71.340173,-61.709967,-2.877036,121.529198,12.848971,-50.32995,-31.00997],"error":326,"q80":516},"clock":{"w":[3506.342595,-1785.733705,-416.202357,41.806068,385.870984,111.719409,-464.503021,-164.501915,103.31006,-328.228614,131.470151,35.327862,-34.62274,-221.538161,516.798425,-1026.186414,6.671207,-99.82221,133.208937,104.958174,-111.61618,-166.918332,197.715209,-46.63693,-423.702737,47.36411,92.764112,18.960599,55.745886,28.298297,-251.495762,-46.11122,-394.70621,-114.055875,-113.232148,-197.456553,-11.094083,289.312771,55.760531,98.928236,-674.126988,-213.98036,-95.553993,-27.645626,135.734628,160.734537,1179.597148,1318.230239],"error":292,"q80":461}},"Blitz":{"count":408259,"test":9227,"plain":{"w":[3222.79798,-726.871373,-192.513258,45.142138,135.289758,175.544557,-1211.910289,142.933858,-20.24338,-235.654168,74.915464,-32.375834,95.378479,-151.909406,844.718116,-1335.820786,-55.326956,-132.02573,81.476889,132.984716,-104.333464,-166.102673,209.831299,15.98683,-613.157265,132.967654,-101.862587,33.025261,-41.454458,-331.834377,327.965169,-90.359608],"error":271,"q80":432},"clock":{"w":[4082.213391,-1711.607369,-334.88467,64.084647,160.488388,169.133621,-1270.166879,-44.805817,-17.009305,-693.979144,59.958346,-28.998064,65.246363,-169.725736,728.661138,-1162.262314,-42.241384,-164.844972,87.819692,104.327691,-99.649308,-139.700808,173.876352,6.857419,-583.705889,109.743414,-39.819398,55.97773,-10.433717,-293.483462,235.258518,-86.772488,-336.975706,204.006768,-30.073799,-25.451983,33.406387,71.381583,20.777888,267.182495,-176.27995,-12.186725,-147.448102,-15.005683,26.246056,175.710999,484.661309,320.693467],"error":259,"q80":413}},"Rapid":{"count":233475,"test":5669,"plain":{"w":[2576.735641,-184.376583,-47.762386,19.081514,190.904315,118.404981,-1287.216787,185.062446,-43.686116,-311.697324,70.763054,-55.754727,197.495193,-134.169921,830.66844,-1263.258533,-40.668598,-135.086031,13.09182,156.949887,-110.631694,-146.420136,188.783392,28.047257,-385.735528,48.303563,-95.539369,13.298966,-76.593038,-269.003241,122.777811,-65.59021],"error":242,"q80":390},"clock":{"w":[3565.793798,-650.562818,-176.645745,49.456712,166.768349,113.975287,-1314.292555,-201.743177,-14.647679,-696.616105,63.324069,-40.784396,178.06308,-126.575783,780.278906,-1151.273812,-35.80911,-145.672946,10.753606,134.986389,-100.842943,-123.303053,154.310202,25.688357,-279.2366,34.256371,-38.897727,37.240316,-60.292234,-253.381473,95.333459,-49.789775,-379.370288,209.030606,43.829763,71.416921,-0.209524,-67.933022,30.783208,193.114883,-261.651955,56.97493,-72.425524,-16.506713,-40.451624,179.922184,138.629382,95.77859],"error":232,"q80":367}},"Classical":{"count":16346,"test":414,"plain":{"w":[2181.251961,-13.48387,-49.765109,21.830484,102.215127,-57.832549,-708.124305,150.174133,-30.914499,-221.677844,87.559214,14.959143,105.350982,-61.902379,535.131871,-934.37926,-29.724376,-96.298825,6.191641,130.398337,-69.333057,-105.229316,147.553337,31.835796,-285.319367,47.887082,-60.054225,-29.973286,-77.035074,-128.971718,29.960966,6.079474],"error":182,"q80":297},"clock":{"w":[2092.842972,-81.79605,-37.14187,33.712852,79.08398,-46.62866,-709.07514,34.618285,-15.570167,-403.304367,83.747204,38.153856,71.770373,-51.025396,534.027164,-865.987757,-24.584612,-97.899927,16.950209,112.49492,-67.542294,-86.138851,105.428872,42.814191,-157.417444,35.838316,-50.476745,-24.349547,-70.393972,-158.36202,6.64429,2.989224,123.058911,184.073,8.692434,15.663814,-30.181793,182.52194,25.118066,92.339082,-220.363636,37.944206,-16.971479,-7.63099,-41.140849,32.631495,-32.447383,51.8215],"error":170,"q80":272}},"Chess960":{"count":378263,"test":9195,"plain":{"w":[2536.753972,-234.651539,-271.82309,52.865473,20.119834,62.25536,-530.991054,29.842454,10.363165,-52.930465,42.795509,-25.852712,30.398084,-79.30055,480.73208,-814.078658,-3.726897,-61.667559,32.227104,71.57248,-82.96201,-87.438931,119.09778,5.524215,-227.541359,15.830615,-11.714184,29.005824,0.968448,-105.687404,234.33114,-55.044639],"error":182,"q80":299},"clock":{"w":[2603.717261,-229.586471,-317.686671,49.519376,33.102926,67.479616,-599.815306,84.969787,10.505003,-244.640048,36.194066,-31.120788,-14.255115,-112.027124,480.074045,-811.252412,-2.045644,-78.048589,47.355611,73.9741,-87.333062,-78.202724,109.782837,5.873192,-235.604438,16.90424,-9.864601,34.199869,21.267742,-112.125491,197.665137,-63.620609,-109.77137,199.4914,-6.501444,-38.120318,32.717064,91.941802,27.051698,105.846715,-36.785813,24.757931,-9.572804,-37.497402,0.488633,-91.279835,19.036089,15.035864],"error":178,"q80":293}}}
+
+# Independent game-level models. One training row per player-game, never
+# include either player's rating among features. Only post-opening decisions
+# contribute to the aggregates except for explicit first-ten summaries.
+def game_prediction(g,side):
+    speed=g['speed']
+    key='Chess960' if g['variant']=='Chess960' else speed
+    data=GAME_MODELS.get(key)
+    tc=g.get('tc','?')
+    duration=seconds(tc) if speed==speed_name(tc) else SPEEDS.get(speed,0)
+    rows=g['rows']
+    if not data or not 30<=duration<=86400 or not rows or rows[0]['side']!=0:return None
+    if key!='Chess960' and (rows[0].get('fen') or '')!=chess.STARTING_FEN:return None
+    mine=rows[side::2]
+    n=len(mine)-10
+    if n<8:return None
+    def mean(seq):return sum(seq)/len(seq)
+    timing=all(r.get('seconds') is not None for r in mine)
+    def lag(r):return math.log1p(min(60,r.get('seconds') or 0))
+    h=mean([math.log1p(r['modelLoss']) for r in mine[:10]])
+    bl=mean([r['modelLoss']>=5 for r in mine[:10]])
+    clk=mean([lag(r) for r in mine[:10]])
+    values=[]
+    for i in range(20+side,len(rows),2):
+        r=rows[i];prior=rows[i-1]
+        loss=r['modelLoss'];bad=math.log1p(loss)
+        adv=(prob(r['before'])-50)*(1-2*side)/50
+        left=abs(adv)
+        cap=int('x' in r['san']);check=int(r['san'].endswith(('+','#')))
+        prev=rows[i-2]['modelLoss'];last=prior['modelLoss']
+        precap=int('x' in prior['san']);incheck=int('+' in prior['san'])
+        rec=cap*precap*int(r['uci'][2:4]==prior['uci'][2:4])
+        l=lag(r)
+        values.append([bad,loss>=5,loss>=12,min(25,loss)/25,cap,check,incheck,rec,precap,left,adv,left>.85,
+                       bad*left,bad*cap,bad*check,math.log1p(last),last>=5,loss>=5 and prev>=5,loss<1,l,l*l,
+                       (r.get('seconds') or 0)<1.5,l*bad,l*cap])
+    a,high,slips,damage,cap,check,inc,rec,pre,b,adv,ext,ba,bc,bk,last,large,streak,exact,think,sqtime,fast,tb,tcapt=map(mean,zip(*values))
+    control=math.log1p(min(duration,3600)/180)
+    t=min(n,60)/30
+    sigma=math.sqrt(max(0,sqtime-think**2))
+    f=[1,control,a,a**2,high,slips,damage,t,t*t,cap,check,inc,rec,pre,b,b*b,adv,ext,ba,bc,bk,last,large,streak,h,h*h,bl,a*h,a*t,a*b,high*b,exact]
+    if timing:f.extend([think,sigma,think**2,think*t,think*a,fast,tb,tcapt,clk,clk**2,clk*think,clk*a,clk*h,sigma*t,think*control,clk*control])
+    model=data['clock' if timing else 'plain']
+    raw=sum(x*y for x,y in zip(f,model['w'],strict=True))
+    prediction=max(400,min(3200,round(raw/25)*25))
+    return dict(value=prediction,clock=timing,n=n,mae=model['error'],spread=model['q80'],format=key,validation=data['test'])
+
 def move_prediction(r,prior,duration,group,local):
     # Historical risk uses only information available before the decision.
     san=r['san']
@@ -1227,19 +1284,43 @@ def move_prediction(r,prior,duration,group,local):
     incheck=int('+' in previous['san'])
     idx=((int(abs(adv)>.5)*2+int(abs(adv)>.85))*2+precap)*2+incheck
     idx=(idx*3+int(last>2)+int(last>10))*3+int(caps>=10)+int(caps>=20)
-    model=local.get(group)
-    weights,risks=(model['coefs'],model['risks']) if model else (COEFS,RISKS)
+    custom=group in local
+    model=local.get(group) if custom else MOVE_MODELS[group]
+    if not custom and sum(x.get('seconds') is not None for x in prior)<len(prior)*.85:clock=False
+    weights,risks=model['coefs'],model['risks']
     risk=risks[idx]
-    r['source']='Local · '+group if model else 'Built-in'
-    r['mae']=round(model['with_clock' if clock else 'without_clock']['candidate_mae']) if model else None if group in ('Chess960','Bullet') else (274 if clock else 281)
+    r['source']=('Local · ' if custom else 'Built-in · ')+group
+    quality=model['with_clock' if clock else 'without_clock']
+    r.update(mae=round(quality['candidate_mae']),error80=None if custom else quality['q80'],beginnerBias=None if custom else quality['bias'])
     if not clock:f=f[:13]
     f.extend([hist,hist**2,bl,abs(adv)**2,rec,incheck,precap,math.log1p(last),caps/30,risk,risk*bad,risk*hist,
         (r['modelLoss']<1)*risk,math.log1p(min(duration,3600)/180),check*rec,cap*hist,bad*hist,min(len(prior),60)/60,adv*hist])
     if clock:
         pace=sum(math.log1p(min(x.get('seconds') or 0,60)) for x in mine)/len(mine)
         f.extend([pace,pace**2,pace*bad,lag*lag,lag*rec,pace*hist])
+    if not custom:
+        i=len(prior)
+        f.extend([abs(adv)*hist,abs(adv)*bl,hist*bl,hist**3,bl**2,adv**2*hist,bad**2,cap*abs(adv),incheck*bad,precap*hist,
+                  rec*bad,rec*hist,check*hist,(last>5)*hist,bad*bl,min(120,i)*hist/80,min(100,i)*bl/70,abs(adv)**3,
+                  math.log1p(min(duration,3600)/180)*hist,math.log1p(i/20),caps/(1+i)])
+        if clock:
+            f.extend([pace**3,pace*cap,pace*bl,pace*abs(adv),pace*adv,lag*hist,lag*check,lag*incheck,pace*min(i,100)/60,
+                      math.log1p(min(duration,3600)/180)*pace,lag*pace])
+        # These are summaries of prior play only. Neither rating is an input.
+        def context(seq):
+            n=len(seq)
+            return (sum(math.log1p(x['modelLoss']) for x in seq)/n,
+                    sum(math.log1p(min(x.get('seconds') or 0,60)) for x in seq)/n,
+                    sum(x['modelLoss']>=5 for x in seq)/n)
+        opp,opace,obl=context(prior[-1::-2] if i==20 else prior[-3::-2])
+        eh,ep,eb=context(mine[-10:])
+        f.extend([opp,opp*opp,obl,obl**2,hist*opp,bl*obl,opp*abs(adv),opp*bl,opp*bad,opp*adv,opp*cap,obl*abs(adv),obl*hist,
+                  eh,eh**2,eb,eh*hist,eb*bl,eh*opp,eh*abs(adv)])
+        if clock:
+            f.extend([opace,opace**2,opace*pace,opace*opp,opace*hist,opace*obl,opace*min(i,100)/60,opace*lag,opace*adv,ep,
+                      ep**2,ep*pace,ep*opace,eh*ep])
     estimate=sum(x*y for x,y in zip(f,weights[int(clock)],strict=True))
-    r.update(elo=25*round(estimate/25),risk=round(100*risk,1),clockModel=clock)
+    r.update(elo=max(400,min(3200,25*round(estimate/25))),risk=round(100*risk,1),clockModel=clock)
 
 # The coach uses the legal position and replayed engine continuations.
 # Store square names in the evidence, never infer a tactic from a SAN suffix.
@@ -1563,7 +1644,7 @@ def annotate(b,r,prior,tc,speed,local):
         r.update(label='Blunder' if r['loss']>=20 else 'Mistake',warning='This allows forced checkmate. Compare the best defense below.')
     elif m!=best and r['before']*sign>90000 and r['cp']*sign<=90000:
         r.update(label='Miss',warning='Stockfish found a forced mate before this move. Try to find the finishing sequence.')
-    if not forced and r['label']!='Book' and r['phase']!='Opening' and len(prior)>=20 and 30<=duration<=86400:
+    if not forced and r['label']!='Book' and r['phase']!='Opening' and len(prior)>=20 and 30<=duration<=86400 and (b.chess960 or speed in SPEEDS) and b.root().turn and (b.chess960 or b.root().fen()==chess.STARTING_FEN):
         move_prediction(r,prior,duration,'Chess960' if b.chess960 else speed,local)
     r['cpLoss']=min(1000,max(0,(r['before']-r.get('engine',{}).get('comparison',r['cp']))*(1 if side else -1))) if m!=best else 0
     r['critical']=not forced and r.get('gap',0)>=10
@@ -1581,11 +1662,20 @@ def annotate(b,r,prior,tc,speed,local):
     r['tactic']=not forced and (r['tactic'] or r.get('fork',False))
 def enrich(g):
     if not g:return g
-    b=chess.pgn.read_game(io.StringIO(g['raw'])).board()
+    pgn=chess.pgn.read_game(io.StringIO(g['raw']))
+    b=pgn.board()
+    tc=g.get('tc','?')
+    if re.fullmatch(r'([0-9]+)([+][0-9]+)?',tc):
+        base,_,inc=tc.partition('+')
+        for i,node in enumerate(pgn.mainline()):
+            if i>=2:break
+            if g['rows'][i].get('seconds') is None and node.clock() is not None:
+                g['rows'][i]['seconds']=round(max(0,int(base)+int(inc or '0')-node.clock()),1)
     g.setdefault('speed',speed_name(g.get('tc','?')))
     g.setdefault('variant','Chess960' if b.chess960 else 'Standard')
     local=local_candidate() if settings().get('model')=='local' else {}
     for i,r in enumerate(g['rows']): annotate(b,r,g['rows'][:i],g.get('tc','?'),g['speed'],local)
+    g['performance']=[game_prediction(g,i) for i in range(2)]
     return g
 
 LAST=ROOT/'last.json'
@@ -2123,7 +2213,7 @@ class Server(BaseHTTPRequestHandler):
             if self.path=='/settings':
                 with lock:
                     cfg=settings()
-                    for key in ('alias','chesscom','other','side','depth','speed','bar','input','model','arrows','context'):
+                    for key in ('alias','chesscom','other','side','depth','speed','bar','input','model','arrows','context','anchor'):
                         if key in req: cfg[key]=str(req[key])[:80]
                     for provider in ('google','lichess','chesscom'):
                         for use in ('Match','History','Sync'):
