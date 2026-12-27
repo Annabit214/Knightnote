@@ -781,6 +781,7 @@ main:has(#stage[hidden]){display:block;max-width:470px;margin-top:12vh}main:has(
 .testLayout{display:grid;grid-template-columns:minmax(0,1fr) 175px;gap:18px;margin-top:14px}
 #sampleBoard .sq{cursor:default}
 #sampleBoard .duo{pointer-events:none}
+#sampleBoard.matrix .sq .duo{right:50%;top:50%;transform:translate(50%,-50%);--badge:min(5cqw,36px)}
 #testKey{display:flex;flex-direction:column;justify-content:space-evenly;gap:6px}
 #testKey .row{font-size:13px;gap:9px}
 #testKey hr{width:100%;border:none;border-top:1px solid var(--line)}
@@ -791,7 +792,7 @@ main:has(#stage[hidden]){display:block;max-width:470px;margin-top:12vh}main:has(
  #testKey{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px}
  #testKey .row{gap:4px;font-size:11px}#testKey hr{display:none}
  #testKey small{grid-column:1/-1}#tester h2{font-size:17px}
- #tester button{padding:8px}
+ #tester button{padding:7px;font-size:12px}#tester>.row{gap:5px}
 }
 </style>
 <header><div><span class="logo" id="logo"></span><span class="brand">Knight<b>note</b></span><span class="push"></span><span class="engine">Stockfish 19 · Local</span><button id="jobBtn" hidden onclick="jobButton()">Analyzing…</button><button id="gamesBtn" hidden onclick="openGames()">Games</button><button onclick="library()">History</button><button onclick="preferences()">Settings</button><button class="primary" onclick="openImport()">＋ New game</button></div></header><p id="localWarning" hidden role="alert"></p>
@@ -894,7 +895,7 @@ main:has(#stage[hidden]){display:block;max-width:470px;margin-top:12vh}main:has(
  </section>
 </div></dialog>
 <dialog id="tester" aria-labelledby="testHeading">
-<div class="row"><h2 id="testHeading">Board tester</h2><button class="push" onclick="drawTester(!testFlip)">Flip board</button><button aria-label="Close board tester" onclick="$('tester').close()">✕</button></div>
+<div class="row"><h2 id="testHeading">Board tester</h2><button class="push" id="pairToggle" onclick="testPairs=!testPairs;drawTester(testFlip)">All pairs</button><button onclick="drawTester(!testFlip)" aria-label="Flip board">Flip</button><button aria-label="Close board tester" onclick="$('tester').close()">✕</button></div>
 <div class="testLayout"><div id="sampleBoard" role="group" aria-label="Sample board with all pieces, move badges and arrows"></div><div id="testKey"></div></div>
 <p class="hintLine">Preview only · No analysis or history entry. Close to return to your review.</p></dialog>
 <dialog id="importer"><div class="row"><h1>New game</h1><button class="push" onclick="closeImport()" aria-label="Close import">✕</button></div>
@@ -1976,28 +1977,36 @@ async function doAnalysis(payload){
   await poll()
  }catch(e){$('run').disabled=false;$('err').textContent=e.message}
 }
-let testFlip=false
+let testFlip=false,testPairs=false
 function drawTester(flipped){
  testFlip=flipped
  const target=$('sampleBoard')
  const labels=Object.keys(icons)
- const deck='rnbqkbnrpppppppp'+' '.repeat(32)+'PPPPPPPPRNBQKBNR'
- const pairs={48:['Brilliant','Best'],50:['Great','Best'],52:['Tricky','Excellent'],55:['Miss','Blunder'],57:['Tricky','Good'],59:['Miss','Inaccuracy'],61:['Miss','Mistake']}
- const singles=[0,2,4,6,8,9,10,11,12,13,14]
+ const specials=['Brilliant','Great','Tricky','Miss']
+ const grades=['Best','Excellent','Good','Inaccuracy','Mistake','Blunder','Book']
+ const deck={b8:'r',f6:'n',d8:'b',e8:'q',f8:'k',c7:'p',b1:'R',b5:'N',d1:'B',e1:'Q',f1:'K',g4:'P'}
+ const singles=['b8','f6','d8','e8','f8','c7','b1','b5','d1','e1','f1']
+ $('pairToggle').textContent=testPairs?'Pieces':'All pairs'
+ target.classList.toggle('matrix',testPairs)
+ target.setAttribute('aria-label',testPairs?'All 28 badge combinations':'One of each piece per color, all move badges and arrows')
  target.innerHTML=Array.from({length:64},(_,i)=>{
   const index=flipped?63-i:i,x=i%8,y=i>>3
-  const key='abcdefgh'[index%8]+(8-(index>>3)),p=deck[index]
-  const pair=pairs[index],label=labels[singles.indexOf(index)]
-  const row=pair?{label:pair[0],quality:pair[1]}:label?{label}:null
-  const state=({b5:'chosen',a7:'target',a3:'target',c3:'target',d4:'active',d5:'active'})[key]||''
+  const key='abcdefgh'[index%8]+(8-(index>>3)),p=testPairs?' ':deck[key]||' '
+  const label=labels[singles.indexOf(key)]
+  const special=specials[[1,3,5,7].indexOf(index>>3)],quality=grades[index%8]
+  const row=testPairs?(special&&quality?{label:special,quality}:null):(label?{label}:null)
+  const state=testPairs?'':({b5:'chosen',c7:'target',c3:'target',d4:'active',d5:'active'})[key]||''
   return '<div class="sq '+((x+y)%2?'dark ':'')+state+'" data-key="'+key+'" role="img" aria-label="'+key+' '+pieceText(p)+(row?' '+gradeName(row):'')+'">'+(!x?'<small>'+key[1]+'</small>':'')+(y==7?'<small class="file">'+key[0]+'</small>':'')+(pieces[p]||'')+(row?gradeBadge(row):'')+'</div>'
  }).join('')
- drawArrows(target,{solution:'d4d6',ghost:'Q',red:['f6g4','h6g4']},flipped)
- $('testKey').innerHTML=labels.map(name=>'<div class="row">'+badge(name)+name+'</div>').join('')+'<hr><small><b class="green">➜ Best move</b> · ghost queen<br><b style="color:#ff9387">➜ Replies</b> · two attacks</small><small>Paired badges show the special label in front of the engine grade.</small>'
+ if(!testPairs)drawArrows(target,{solution:'d4d6',ghost:'Q',red:['f6g4']},flipped)
+ const legend=testPairs?[...specials,...grades]:labels
+ $('testKey').innerHTML=legend.map(name=>'<div class="row">'+badge(name)+name+'</div>').join('')+'<hr>'+(testPairs?
+  '<small>Each row shows one special badge paired with all seven base grades. These are display examples.</small>':
+  '<small><b class="green">➜ Best move</b> · ghost queen<br><b style="color:#ff9387">➜ Reply</b> · pawn under attack</small><small>One of each piece per color. Select All pairs to check every badge combination.</small>')
 }
 async function analyze(){
  if($('pgn').value.trim()=='[[//PGN BOARD TESTER//]]'){
-  closeImport();$('pgn').value='';drawTester(false);$('tester').showModal();return
+  closeImport();$('pgn').value='';testPairs=false;drawTester(false);$('tester').showModal();return
  }
  return doAnalysis({raw:$('pgn').value,speed:$('speed').value,variant:$('variant').value,position:$('position').value,n:+$('depth').value})
 }
