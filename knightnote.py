@@ -661,7 +661,7 @@ HTML=r"""<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewpo
 *{box-sizing:border-box} :root{color-scheme:dark;--ink:#f4f5f1;--soft:#a7aba8;--lime:#c3ee8e;--line:#363938;--panel:#242726;--size:min(59vw - 60px,100vh - 245px,690px)}
 body{margin:0;background:#171918;color:var(--ink);font:14px -apple-system,BlinkMacSystemFont,"Segoe UI",Arial,sans-serif}button,textarea,select,input{font:inherit;color:inherit;border:0;border-radius:9px;background:#333735;padding:10px 14px}button,select{cursor:pointer}button{display:inline-flex;align-items:center;justify-content:center;gap:7px;font-weight:600}button:hover{filter:brightness(1.2);background-color:#424642}button:disabled{opacity:.35;cursor:default}svg{vertical-align:middle}header{border-bottom:1px solid #303331}.row,header>div,.person,nav,.tabs{display:flex;align-items:center;gap:10px}header>div{max-width:1310px;margin:auto;padding:15px 4%}.brand{font-size:23px;font-weight:750;letter-spacing:-1px}.brand b{color:var(--lime)}.logo{width:36px;height:36px;border-radius:11px;background:var(--lime);display:grid;place-items:center}.logo svg{width:31px;height:31px}.push{margin-left:auto}.engine{color:var(--soft);font-size:13px;margin-right:14px}.engine:before{content:"";display:inline-block;background:var(--lime);width:7px;height:7px;border-radius:100%;margin-right:8px}.primary{background:var(--lime);color:#202b18;font-weight:700}.primary:hover{background:#cbf79a;filter:none}
 main{width:min(94%,calc(max(470px,var(--size)) + 492px));display:grid;grid-template-columns:minmax(0,1fr) minmax(385px,444px);gap:clamp(20px,3vw,42px);margin:24px auto 36px;align-items:start}
-#board{display:grid;grid-template-columns:repeat(8,1fr);aspect-ratio:1;border-radius:10px;overflow:hidden;background:#ebedd9;container-type:inline-size}.sq{position:relative;color:#718d64}.dark{background:#82a176;color:#eff2dd}.sq.active{background:#e9eb88}.dark.active{background:#bdcf61}.sq svg{width:96%;height:96%;position:absolute;left:2%;top:2%;filter:drop-shadow(0 2px 1px #0002)}.sq small{position:absolute;font-size:2cqw;font-weight:700;top:3%;left:5%}.sq .file{inset:auto 5% 2% auto}.sq i{position:absolute;top:1%;right:1%;width:4cqw;height:4cqw;font-size:2.6cqw;box-shadow:0 1px 3px #1115}
+#board,#sampleBoard{display:grid;grid-template-columns:repeat(8,1fr);aspect-ratio:1;border-radius:10px;overflow:hidden;background:#ebedd9;container-type:inline-size}.sq{position:relative;color:#718d64}.dark{background:#82a176;color:#eff2dd}.sq.active{background:#e9eb88}.dark.active{background:#bdcf61}.sq svg{width:96%;height:96%;position:absolute;left:2%;top:2%;filter:drop-shadow(0 2px 1px #0002)}.sq small{position:absolute;font-size:2cqw;font-weight:700;top:3%;left:5%}.sq .file{inset:auto 5% 2% auto}.sq i{position:absolute;top:1%;right:1%;width:4cqw;height:4cqw;font-size:2.6cqw;box-shadow:0 1px 3px #1115}
 .person{height:47px;font-weight:650;font-size:16px}.person:first-child{padding-bottom:10px}.person:nth-child(3){padding-top:10px}.avatar{display:grid;place-items:center;width:34px;height:34px;border-radius:8px;background:#393d3a}.avatar svg{width:30px;height:30px}.muted,small{color:var(--soft);font-weight:400;font-size:13px}.sq small{color:inherit}.result{background:#343834;border-radius:6px;padding:5px 9px;font-size:13px}.won{background:#35472a;color:var(--lime)}
 nav{margin-top:13px;gap:5px}nav button{flex:1;background:#292c2a;padding:11px 0}nav button:last-child{margin-left:7px;flex:.72}#pos{min-width:92px;font-variant-numeric:tabular-nums}
 aside,dialog{background:var(--panel);border:1px solid #303431;border-radius:18px;overflow:hidden}aside{display:flex;flex-direction:column;min-height:632px;height:max(632px,calc(var(--size) + 148px))}.tabs{padding:0 17px;border-bottom:1px solid var(--line);gap:0}.tabs button{flex:1;background:none;border-radius:0;padding:17px 0;color:var(--soft);border-bottom:2px solid transparent}.tabs .on{color:var(--lime);border-color:var(--lime)}#content{padding:20px 23px;overflow:auto;flex:1;display:flex;flex-direction:column;gap:14px}#content>*{flex-shrink:0}h1,h2,h3,p{margin:0}h1{letter-spacing:-.8px;font-size:25px}h2{font-size:19px}p{line-height:1.55;color:#c0c4c0}.opening{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:5px;color:var(--soft);font-size:13px}.graph{position:relative;height:86px;overflow:hidden;background:#505451;border-radius:9px;cursor:crosshair}.graph svg{width:100%;height:100%}.graph output{position:absolute;top:4px;background:#131614e6;padding:4px 7px;font-size:12px;border-radius:5px;pointer-events:none}
@@ -680,9 +680,10 @@ aside{height:max(610px,calc(var(--size) + 130px));min-height:0;border-radius:14p
 .duo{--badge:20px;display:inline-flex;flex:none;position:relative;isolation:isolate;width:calc(1.76 * var(--badge));height:var(--badge);vertical-align:middle}
 .duo i,.sq .duo i{position:absolute;inset:0 auto auto 0;width:var(--badge);height:var(--badge);font-size:calc(.66 * var(--badge));pointer-events:none}
 .duo i:first-child{left:43%;transform:rotate(16deg) scale(.94)}
-.duo i:last-child{box-shadow:0 0 0 1.5px #242726,1px 1px 3px #10131266}
-.sq .duo{--badge:max(15px,3.65cqw);position:absolute;top:3%;right:3%;z-index:2;pointer-events:none}
-.sq .duo i:last-child{box-shadow:0 0 0 .24cqw #fff,0 .18cqw .45cqw #1115}
+.duo i:last-child{box-shadow:1px 1px 3px #10131266}
+.sq .duo{--badge:max(15px,3.65cqw);position:absolute;top:3%;right:-22%;z-index:4;pointer-events:none}
+.sq:nth-child(8n) .duo{right:1%}
+.sq .duo i:last-child{box-shadow:0 .18cqw .45cqw #1115}
 .moves .duo{--badge:18px}
 .moves button{padding-inline:clamp(3px,1vw,10px);gap:3px}
 @media(max-width:410px){.moves .duo{--badge:16px}.moves button{font-size:12px;padding-inline:2px}}
@@ -699,7 +700,7 @@ i svg,.sq i svg{width:80%;height:80%;position:static;filter:none}
 .gameRow{display:grid;grid-template-columns:108px minmax(0,1fr) 155px 98px;align-items:center;gap:24px;padding:16px 10px 16px 0;border-top:1px solid var(--line)}
 .miniBoard{width:100%;aspect-ratio:1;display:grid;grid-template-columns:repeat(8,1fr);grid-template-rows:repeat(8,1fr);border-radius:6px;overflow:hidden;background:#b3c2cd}.miniBoard span{min-width:0;min-height:0}.miniBoard svg{width:100%;height:100%}.slate{background:#617487}.match .row{padding:3px 0;font-size:16px;gap:6px}.match b:first-of-type{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.gameMeta,.gameWhen{font-size:13px;color:var(--soft);line-height:1.7}.gameMeta{border-top:1px solid var(--line);margin-top:8px;padding-top:6px;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}.Win{color:var(--lime)}.Loss{color:#ff907e}.Draw{color:#eee}.gameRow button{color:var(--lime)}
 @media(max-width:760px){#games{padding:12px}.gameRow{grid-template-columns:76px minmax(0,1fr);gap:8px}.gameWhen{grid-column:2;grid-row:2}.gameRow button{grid-column:1;grid-row:2;padding:8px 3px}.match .row{font-size:14px}.gameMeta{font-size:11px}header>div{flex-wrap:wrap}#games select{max-width:44%}}
-#board{position:relative}#board .arrows{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:3}.echo{opacity:.5;position:absolute;inset:0;pointer-events:none}.guide{display:flex;gap:14px;font-weight:600;font-size:12px;margin-bottom:6px;color:#8ce798}.guide span+span{color:#ff9488}#board:has(.chosen) .arrows,#board:has(.chosen) .echo{display:none}
+#board,#sampleBoard{position:relative}#board .arrows,#sampleBoard .arrows{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:3}.echo{opacity:.5;position:absolute;inset:0;pointer-events:none}.guide{display:flex;gap:14px;font-weight:600;font-size:12px;margin-bottom:6px;color:#8ce798}.guide span+span{color:#ff9488}#board:has(.chosen) .arrows,#board:has(.chosen) .echo{display:none}
 main:has(#stage[hidden]){display:block;max-width:470px;margin-top:12vh}main:has(#stage[hidden]) aside{height:auto;min-height:280px}main:has(#stage[hidden]) #content{padding:32px;gap:22px}main:has(#stage[hidden]) #tabs{display:none}
 #gTabs .profile{flex:1;display:flex;align-items:center;gap:8px;flex-wrap:wrap}#gTabs{gap:15px}.context{display:flex;align-items:center;gap:4px;color:#bcc4bd;font-size:12px;cursor:pointer}.context small{display:block;font-size:10px}.context input,#games .context input{width:15px;height:15px;min-width:15px;flex:none;margin:0;accent-color:var(--lime)}.gameTools{display:grid;gap:10px}.gameTools button{width:100%}#games>.row:first-child{flex-wrap:wrap}#botError{color:#ff958b}.gameTools .context{justify-content:center}
 @media(max-width:760px){.gameTools{grid-column:1;grid-row:2}.gameRow .gameTools button{grid-area:auto}.context span{font-size:10px}#gTabs .profile{justify-content:center}#games .filters select{padding:6px}#games .filters{margin:6px 0}}
@@ -737,6 +738,24 @@ main:has(#stage[hidden]){display:block;max-width:470px;margin-top:12vh}main:has(
 .tbNote{border-top:1px solid #475348;padding-top:6px;font-size:13px}.tbNote b{color:var(--lime);margin-right:4px}
 .tableList{margin:6px 0 0;font-size:13px}.tableList .steps{margin-top:6px}.tableList button{background:#414b44;color:#eef3ed}
 .appBox{padding:14px 0;border-top:1px solid var(--line)}.appBox p,#panel3>p{font-size:13px;margin:5px 0 10px}.shortcuts{display:flex;flex-wrap:wrap;gap:7px}.shortcuts a{display:inline-flex;background:#343a36;padding:8px 10px;border-radius:7px;text-decoration:none}#panel3 a{color:var(--lime);font-size:13px}#panel3 .wide{margin:6px 0}.appBox h3{margin-top:0!important}#appNotice{color:var(--lime)}#exited{display:block;max-width:400px;margin:16vh auto}#exited aside{min-height:0;height:auto;gap:18px;padding:30px}#settings .tabs button{min-width:0}
+#tester{width:min(96vw,calc(76vh + 248px),995px);padding:18px}
+#tester::backdrop{background:#0b0f0de8}
+#tester h2{letter-spacing:-.4px}
+.testLayout{display:grid;grid-template-columns:minmax(0,1fr) 175px;gap:18px;margin-top:14px}
+#sampleBoard .sq{cursor:default}
+#sampleBoard .duo{pointer-events:none}
+#testKey{display:flex;flex-direction:column;justify-content:space-evenly;gap:6px}
+#testKey .row{font-size:13px;gap:9px}
+#testKey hr{width:100%;border:none;border-top:1px solid var(--line)}
+#testKey small{line-height:1.45}
+#tester .hintLine{font-size:12px;margin-top:12px;color:#c4ccc2}
+@media(max-width:735px){
+ #tester{padding:12px}.testLayout{grid-template-columns:1fr;gap:12px}
+ #testKey{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px}
+ #testKey .row{gap:4px;font-size:11px}#testKey hr{display:none}
+ #testKey small{grid-column:1/-1}#tester h2{font-size:17px}
+ #tester button{padding:8px}
+}
 </style>
 <header><div><span class="logo" id="logo"></span><span class="brand">Knight<b>note</b></span><span class="push"></span><span class="engine">Stockfish 19 · Local</span><button id="jobBtn" hidden onclick="jobButton()">Analyzing…</button><button id="gamesBtn" hidden onclick="openGames()">Games</button><button onclick="library()">History</button><button onclick="preferences()">Settings</button><button class="primary" onclick="openImport()">＋ New game</button></div></header><p id="localWarning" hidden role="alert"></p>
 <main><section><div class="person" id="topPlayer"></div><div id="stage"><div id="eval"></div><div id="board" role="group" aria-describedby="boardInstructions" aria-label="Chess position"></div>
@@ -837,6 +856,10 @@ main:has(#stage[hidden]){display:block;max-width:470px;margin-top:12vh}main:has(
  <button id="analyzeSetup" class="primary wide" onclick="analyzeSetup()">Analyze position</button>
  </section>
 </div></dialog>
+<dialog id="tester" aria-labelledby="testHeading">
+<div class="row"><h2 id="testHeading">Board tester</h2><button class="push" onclick="drawTester(!testFlip)">Flip board</button><button aria-label="Close board tester" onclick="$('tester').close()">✕</button></div>
+<div class="testLayout"><div id="sampleBoard" role="group" aria-label="Sample board with all pieces, move badges and arrows"></div><div id="testKey"></div></div>
+<p class="hintLine">Preview only · No analysis or history entry. Close to return to your review.</p></dialog>
 <dialog id="importer"><div class="row"><h1>New game</h1><button class="push" onclick="closeImport()" aria-label="Close import">✕</button></div>
 <div id="jobPanel" hidden><h2 id="jobTitle"></h2><progress id="jobMeter" aria-label="Analysis progress"></progress><span id="jobStatus" role="status"></span><div class="row">
 <button id="pauseJob" onclick="jobAction('pause')">Pause &amp; save</button><button id="resumeJob" class="primary" onclick="jobAction('resume')">Resume</button><button id="discardJob" onclick="jobAction('discard')">Discard</button><button class="push" onclick="closeImport()">Minimize</button></div><small>Progress is saved on this device. You can close the tab while Stockfish works.</small></div>
@@ -1623,9 +1646,12 @@ async function reviewKey(raw){
 const path=d=>'<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="'+d+'"/></svg>'
 function arrows(r){
  if(!r||training||preview||r.solution==r.uci||!r.solution||r.label=='Book'||cfg.arrows=='hide')return
+ drawArrows($('board'),r,flip)
+}
+function drawArrows(target,r,flipped){
  const xy=s=>{
   let x=s.charCodeAt(0)-97,y=8-Number(s[1])
-  return [(flip?7-x:x)*100+50,(flip?7-y:y)*100+50]
+  return [(flipped?7-x:x)*100+50,(flipped?7-y:y)*100+50]
  }
  const shape=(move,color)=>{
   let [a,b]=xy(move),[x,y]=xy(move.slice(2)),dist=Math.hypot(x-a,y-b),rot=Math.atan2(y-b,x-a)*180/Math.PI
@@ -1633,10 +1659,10 @@ function arrows(r){
  }
  let start=r.solution.slice(0,2)
  if(r.ghost&&pieces[r.ghost]){
-  let sq=$('board').querySelector('[data-key="'+start+'"]')
+  let sq=target.querySelector('[data-key="'+start+'"]')
   sq.insertAdjacentHTML('beforeend','<span class="echo">'+pieces[r.ghost]+'</span>')
  }
- $('board').insertAdjacentHTML('beforeend','<svg class="arrows" aria-hidden="true" viewBox="0 0 800 800">'+shape(r.solution,'#44c95a')+(r.red||[]).map(x=>shape(x,'#fa5448')).join('')+'</svg>')
+ target.insertAdjacentHTML('beforeend','<svg class="arrows" aria-hidden="true" viewBox="0 0 800 800">'+shape(r.solution,'#44c95a')+(r.red||[]).map(x=>shape(x,'#fa5448')).join('')+'</svg>')
 }
 function board(){
  $('controls').hidden=!game;$('stage').hidden=!game;$('topPlayer').hidden=!game;$('bottomPlayer').hidden=!game;
@@ -1913,7 +1939,29 @@ async function doAnalysis(payload){
   await poll()
  }catch(e){$('run').disabled=false;$('err').textContent=e.message}
 }
+let testFlip=false
+function drawTester(flipped){
+ testFlip=flipped
+ const target=$('sampleBoard')
+ const labels=Object.keys(icons)
+ const deck='rnbqkbnrpppppppp'+' '.repeat(32)+'PPPPPPPPRNBQKBNR'
+ const pairs={48:['Brilliant','Best'],50:['Great','Best'],52:['Tricky','Excellent'],55:['Miss','Blunder'],57:['Tricky','Good'],59:['Miss','Inaccuracy'],61:['Miss','Mistake']}
+ const singles=[0,2,4,6,8,9,10,11,12,13,14]
+ target.innerHTML=Array.from({length:64},(_,i)=>{
+  const index=flipped?63-i:i,x=i%8,y=i>>3
+  const key='abcdefgh'[index%8]+(8-(index>>3)),p=deck[index]
+  const pair=pairs[index],label=labels[singles.indexOf(index)]
+  const row=pair?{label:pair[0],quality:pair[1]}:label?{label}:null
+  const state=({b5:'chosen',a7:'target',a3:'target',c3:'target',d4:'active',d5:'active'})[key]||''
+  return '<div class="sq '+((x+y)%2?'dark ':'')+state+'" data-key="'+key+'" role="img" aria-label="'+key+' '+pieceText(p)+(row?' '+gradeName(row):'')+'">'+(!x?'<small>'+key[1]+'</small>':'')+(y==7?'<small class="file">'+key[0]+'</small>':'')+(pieces[p]||'')+(row?gradeBadge(row):'')+'</div>'
+ }).join('')
+ drawArrows(target,{solution:'d4d6',ghost:'Q',red:['f6g4','h6g4']},flipped)
+ $('testKey').innerHTML=labels.map(name=>'<div class="row">'+badge(name)+name+'</div>').join('')+'<hr><small><b class="green">➜ Best move</b> · ghost queen<br><b style="color:#ff9387">➜ Replies</b> · two attacks</small><small>Paired badges show the special label in front of the engine grade.</small>'
+}
 async function analyze(){
+ if($('pgn').value.trim()=='[[//PGN BOARD TESTER//]]'){
+  closeImport();$('pgn').value='';drawTester(false);$('tester').showModal();return
+ }
  return doAnalysis({raw:$('pgn').value,speed:$('speed').value,variant:$('variant').value,position:$('position').value,n:+$('depth').value})
 }
 function jobButton(){openImport();poll()}
