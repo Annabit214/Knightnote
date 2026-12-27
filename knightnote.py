@@ -60,7 +60,7 @@ def install():
     ENGINE.with_suffix('.tmp').replace(ENGINE)
     archive.unlink()
 
-VERSION='0.5.2'
+VERSION='0.5.3'
 def local_request(path,data=None,timeout=4):
     # Do not route local commands through a system proxy.
     op=urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -302,11 +302,10 @@ def end_verdict(b,m,top,r):
     sign=1 if b.turn else -1
     if outcome!=after:
         loss=(outcome-after)*sign*50
-        r.update(label='Miss' if after==0 else 'Blunder',loss=loss,
+        r.update(label='Blunder',loss=loss,
             acc=round(max(0,103.1668*math.exp(-.04354*loss)-3.1668),1))
     elif outcome*sign>=0:
         if top!=m:r['label']='Excellent' if not b.san(m).endswith('#') else 'Best'
-        if top==m and len(table['kept'])>1 and r['label']=='Great':r['label']='Best'
         r.update(loss=0,acc=100.0)
     r['engine']['uncertain']=False
 
@@ -357,16 +356,15 @@ def accepting_moves(b,m):
 def loose_offer(b,m):
     return bool(accepting_moves(b,m))
 
-def test_offers(engine,positions,final,book,n,cache,job=None):
+def test_offers(engine,positions,moves,final,n,cache,job=None):
     """Check each profitable acceptance separately, keeping the hardest reply."""
     tasks=[]
     for i,b in enumerate(positions[:-1]):
         lines=final[i]['lines']
-        if len(lines)<2 or book[i]:continue
-        cp,pv,mate=lines[0]
-        if prob(cp if b.turn else -cp)<40:continue
-        m=b.parse_uci(pv[0])
-        for x in accepting_moves(b,m):tasks.append((i,m,x))
+        if len(lines)<2:continue
+        # Keep the engine's proposed sacrifice separate from the actual move.
+        for m in dict.fromkeys((b.parse_uci(lines[0][1][0]),moves[i])):
+            for x in accepting_moves(b,m):tasks.append((i,m,x))
     offers={}
     for j,(i,m,x) in enumerate(tasks):
         if job:job.check()
@@ -379,7 +377,7 @@ def test_offers(engine,positions,final,book,n,cache,job=None):
             cache[key]=analyse_position(engine,b,budget,1,job.event if job else None)
         check=cache[key]
         cp,pv,mate=check['lines'][0]
-        row=offers.setdefault(i,dict(lines=[]))
+        row=offers.setdefault((i,m),dict(lines=[]))
         row['lines'].append(dict(cp=cp,mate=mate,line=[m.uci(),x.uci()]+pv[:14],depth=check['depth'],nodes=check['nodes']))
         row['lines'].sort(key=lambda a:sign*a['cp'])
         score=row['lines'][0]['cp']*sign
@@ -461,33 +459,81 @@ def search(engine,b,n):
 def ordinary_grade(loss):
     return next(name for limit,name in [(2,'Excellent'),(5,'Good'),(10,'Inaccuracy'),(20,'Mistake'),(101,'Blunder')] if loss<limit)
 
-def special_grade(b,m,r,defenses):
-    # Revisit old Tricky labels when opening a saved review. The opponent
-    # must have a narrow, non-obvious defense in a still playable position.
-    label=r['label']
-    if label=='Tricky':label='Best' if r['san']==r['best'] else ordinary_grade(r['loss'])
+SPECIAL_GRADES=('Brilliant','Great','Tricky','Miss')
+
+def base_grade(r):
+    # Only chess evidence enters this pass. Never infer the grade from
+    # the special tag, including when a saved review is reopened.
+    best=r['san']==r['best']
+    if r['san'].endswith('#'):return 'Best'
+    table=r.get('table')
+    if table:
+        if table['outcome']!=table['after']:return 'Blunder'
+        if table['outcome']*(1-2*r['side'])>=0:return 'Best' if best else 'Excellent'
+    sign=1-2*r['side']
+    if not best and r['before']*sign>=-90000 and r['cp']*sign < -90000:
+        return 'Blunder' if r['loss']>=20 else 'Mistake'
+    if r.get('book',False):return 'Book'
+    return 'Best' if best else ordinary_grade(r['loss'])
+
+def apply_special(r,tag):
+    if tag not in SPECIAL_GRADES:raise ValueError('Unknown special move label')
+    r.update(label=tag,quality=base_grade(r))
+
+def special_grade(b,m,r,defenses,previous=0):
+    # Legacy reviews stored opening membership only in the visible label.
+    r.setdefault('book',r['label']=='Book')
     r.pop('trap',None)
     r.pop('quality',None)
-    r['label']=label
-    if label in ('Brilliant','Great','Miss'):
-        r['quality']='Best' if r['san']==r['best'] else ordinary_grade(r['loss'])
-        return
+    r.pop('featureNote',None)
+    r['label']=base_grade(r)
+    sign=1 if b.turn else -1
+    best=r['san']==r['best']
     engine=r.get('engine',{})
-    if (label not in ('Best','Excellent','Good') or r['loss']>=5 or len(defenses)<2 or
-            r.get('table') or not engine.get('checked') or engine.get('uncertain') or
-            abs(r['cp'])>350 or b.is_castling(m) or b.legal_moves.count()<2):return
+    table=r.get('table')
+    before=r['before']*sign
+    after=engine.get('comparison',r['cp'])*sign
+    if r['san'].endswith('#'):return
+    if table:
+        if table['outcome']!=table['after'] and table['after']==0:apply_special(r,'Miss')
+        elif best and len(table['kept'])==1 and r.get('gap',0)>=14:apply_special(r,'Great')
+        return
+    if not best and ((before>90000 and r['cp']*sign<=90000) or
+                     (previous>=10 and prob(before)>=65 and prob(after)<56)):
+        return apply_special(r,'Miss')
+    if b.legal_moves.count()<2:return
+    offer=r.get('offer' if best else 'playedOffer',{})
+    if (offer.get('holds') and not engine.get('uncertain') and prob(before)<90
+            and loose_offer(b,m)):
+        # A refusal may refute the idea even when taking it is dangerous.
+        return apply_special(r,'Brilliant')
+    if best and r.get('gap',0)>=14:return apply_special(r,'Great')
+    if not engine.get('checked') or engine.get('uncertain') or b.is_castling(m):return
     c=played_position(b,m)
     fork=b.piece_type_at(m.from_square)!=chess.KING and len(hard_targets(c,m.to_square))>=2
-    if not (fork or loose_offer(b,m)) or c.legal_moves.count()<4:return
+    # Credit a forcing fork that wins a piece against the searched defense,
+    # even if another move would have been more valuable.
+    if fork and c.is_check():
+        seq=line_moves(c,r.get('response',[]))
+        if len(seq)>=2:
+            d=played_position(c,seq[0])
+            if seq[1].from_square==m.to_square and capture_value(d,seq[1])>=3:
+                for x in seq[:4]:c.push(x)
+                if material(c,b.turn)-material(b,b.turn)>=3:
+                    r['featureNote']='The checking fork wins material in the engine line after '+played_position(b,m).variation_san(seq[:2])+'.'
+                    return apply_special(r,'Great')
+                c=played_position(b,m)
+    if len(defenses)<2 or not (fork or loose_offer(b,m)) or c.legal_moves.count()<4:return
     first,second=defenses[:2]
     gap=(prob(first[0])-prob(second[0]))*(1 if c.turn else -1)
     if gap<15:return
     reply=c.parse_uci(first[1][0])
     if reply.to_square==m.to_square or c.is_capture(reply) or c.gives_check(reply):return
     other=c.parse_uci(second[1][0])
-    r.update(label='Tricky',quality=label,trap=f'{c.san(reply)} is the key defense. Choosing {c.san(other)} instead costs about {round(gap)} percentage points of winning chances.')
+    apply_special(r,'Tricky')
+    r.update(trap=f'{c.san(reply)} is the key defense. Choosing {c.san(other)} instead costs about {round(gap)} percentage points of winning chances.')
 
-def classify(b,m,lines,after,book,previous,confirmed=False):
+def classify(b,m,lines,after):
     cp,pv,mate=lines[0]
     sign=1 if b.turn else -1
     p,q=prob(sign*cp),prob(sign*after)
@@ -495,18 +541,7 @@ def classify(b,m,lines,after,book,previous,confirmed=False):
     loss=0 if best else max(0,p-q)
     gap=p-prob(sign*lines[min(1,len(lines)-1)][0])
     tactical=gap>=10 or any(b.is_capture(x) or b.gives_check(x) for x in (m,pv[0]))
-    offered=loose_offer(b,m)
-    c=played_position(b,m)
-    if c.is_checkmate():label='Best'
-    elif not best and cp*sign>=-90000 and after*sign < -90000:label='Blunder' if loss>=20 else 'Mistake'
-    elif not best and cp*sign>90000 and after*sign<=90000:label='Miss'
-    elif book: label='Book'
-    elif best and confirmed and offered and 45<=q and p<90 and len(lines)>1: label='Brilliant'
-    elif best and gap>=14 and len(lines)>1: label='Great'
-    elif best: label='Best'
-    elif previous>=10 and p>=65 and q<56: label='Miss'
-    else: label=ordinary_grade(loss)
-    return label,round(loss,2),tactical,round(max(0,min(100,103.1668*math.exp(-.04354*loss)-3.1668)),1)
+    return round(loss,2),tactical,round(max(0,min(100,103.1668*math.exp(-.04354*loss)-3.1668)),1)
 
 def verification_plan(positions,moves,baseline,n,book):
     plan={}
@@ -610,7 +645,7 @@ def review(parsed,n,progress,prefix=None,prior=None,job=None,inspect=False):
         previous=final.copy()
         for j,i in enumerate(sorted(boundary)):
             final[i]=run(i,floor,'Verifying move grades',j+1,len(boundary))
-        offers=test_offers(engine,positions,final,book,n,cache,job)
+        offers=test_offers(engine,positions,moves,final,n,cache,job)
         trades=test_recaptures(engine,positions,moves,final,book,n,cache,job)
         if job:job.check()
     rows=[]
@@ -642,15 +677,17 @@ def review(parsed,n,progress,prefix=None,prior=None,job=None,inspect=False):
             r['recaptureLine']=trades[i]
             sign=1 if b.turn else -1
             if prob(sign*trades[i]['cp'])-prob(sign*after)>4:engine_info['uncertain']=True
-        offer=offers.get(i,{})
+        offer=offers.get((i,pv[0]),{})
+        if m!=pv[0] and (i,m) in offers:r['playedOffer']=offers[i,m]
         if offer:
             r['offer']=offer
             if offer['disputed']:engine_info['uncertain']=True
-        label,loss,tactic,acc=classify(b,m,lines,estimate,book[i],rows[-1]['loss'] if rows else prior[-1]['loss'] if prior else 0,checked and offer.get('holds',False) and not engine_info['uncertain'])
-        r.update(label=label,loss=loss,tactic=tactic,acc=acc)
+        loss,tactic,acc=classify(b,m,lines,estimate)
+        r.update(book=bool(book[i]),loss=loss,tactic=tactic,acc=acc)
+        r['label']=base_grade(r)
         end_verdict(b,m,pv[0],r)
         r['defenses']=[[cp,pv[:1]] for cp,pv,_ in follow['lines'][:2] if pv]
-        special_grade(b,m,r,r['defenses'])
+        special_grade(b,m,r,r['defenses'],rows[-1]['loss'] if rows else prior[-1]['loss'] if prior else 0)
         rows.append(r)
     data['analysis']['tablebase']=sum('table' in r for r in rows)
     if child.is_game_over():data['result']=child.result()
@@ -873,7 +910,7 @@ main:has(#stage[hidden]){display:block;max-width:470px;margin-top:12vh}main:has(
 <script>
 const $=id=>document.getElementById(id),esc=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;')
 const icons={Brilliant:['!!','#20bfa5'],Great:['!','#749abc'],Tricky:['!?','#7c65ed'],Book:['<svg viewBox="0 0 24 24"><path fill="white" d="M1 4Q7 3 11 6V22Q6 19 1 20ZM23 4Q17 3 13 6V22Q18 19 23 20Z"/></svg>','#d7a27a'],Best:['★','#82b74a'],Excellent:['<svg viewBox="0 0 24 24"><path fill="white" d="M2 10H6V21H2ZM8 10Q14 6 14 1Q18 0 17 8H22Q24 8 21 19Q20 23 8 20Z"/></svg>','#82b74a'],Good:['✔','#99b978'],Inaccuracy:['?!','#f6c633'],Mistake:['?','#ffa24f'],Miss:['✖','#ff7168'],Blunder:['??','#f94430']}
-const why={Brilliant:'A top engine move that appears to offer material while keeping a playable position.',Great:'The runner-up gives up at least 14 percentage points of winning chances.',Tricky:'A sound fork or offer with a quiet defense. The next reply loses at least 15 percentage points.',Book:'This move follows a known opening line.',Best:'Stockfish’s first choice at this search depth.',Excellent:'Very close to the engine’s choice.',Good:'A playable move with a small concession.',Inaccuracy:'A small slip. Compare your move with the engine line.',Mistake:'The opponent has a strong reply here.',Miss:'A chance to capitalize on the previous error slipped away.',Blunder:'A large swing in the opponent’s favor.'}
+const why={Brilliant:'A sacrifice with engine-checked compensation if accepted. The back badge grades the move against the strongest reply.',Great:'A standout resource or a checking fork that wins material in the engine line.',Tricky:'A fork or offer with a quiet defense. The next reply loses at least 15 percentage points.',Book:'This move follows a known opening line.',Best:'Stockfish’s first choice at this search depth.',Excellent:'Very close to the engine’s choice.',Good:'A playable move with a small concession.',Inaccuracy:'A small slip. Compare your move with the engine line.',Mistake:'The opponent has a strong reply here.',Miss:'A chance to capitalize on the previous error slipped away.',Blunder:'A large swing in the opponent’s favor.'}
 const badge=l=>'<i title="'+l+'" style="background:'+icons[l][1]+'">'+icons[l][0]+'</i>'
 const gradeName=r=>r.quality?r.label+' · '+r.quality:r.label
 function gradeBadge(r){
@@ -1157,7 +1194,7 @@ function testEnding(i){
 function note(r){
  let guide=!preview&&cfg.arrows!='hide'&&r.solution!=r.uci&&r.label!='Book'?'<div class="guide"><span>➜ Best</span>'+(r.red?.length?'<span>➜ '+(r.red.length>1?'Captures':'Reply')+'</span>':'')+'</div>':''
  let message=r.reason||r.warning||why[r.label]
- if(r.quality)message=(r.quality=='Best'?'Stockfish’s first choice. ':'Stockfish grades this move '+r.quality+'. ')+message
+ if(r.quality)message=(r.quality=='Best'?'Stockfish’s first choice. ':r.quality=='Book'?'This follows a known opening line. ':'Engine grade · '+r.quality+'. ')+message
  return '<div class="note"><div class="row"><b>'+esc(r.theme||r.phase)+'</b><span class="push"></span>'+guide+'</div><p>'+esc(message)+'</p>'+(r.lesson?'<p class="lesson">'+esc(r.lesson)+'</p>':'')+tableNote(r)+(r.situation&&!r.forced?'<p class="effect">'+esc(r.situation)+'</p>':'')+'</div>'
 }
 function planButton(p,i,active=false){
@@ -1298,7 +1335,7 @@ function stats(){
  inspect('Decision accuracy','Accuracy outside known opening theory, excluding positions with only one legal move.',decision,average)+
  inspect('Book moves','Positions recognized in the local opening library.',r=>r.label=='Book')+
  inspect('Opening slips','Moves in the opening that missed a chance, lost at least five percentage points or allowed mate. Book moves and forced replies are excluded.',r=>r.phase=='Opening'&&isSlip(r))+
- inspect('Tactical misses','Tactical positions with at least ten percentage points lost, a missed win or a newly forced mate against the player.',r=>r.tactic&&decision(r)&&(r.loss>=10||['Mistake','Blunder','Miss'].includes(r.label)))+
+ inspect('Tactical misses','Tactical positions with at least ten percentage points lost, a missed win or a newly forced mate against the player.',r=>r.tactic&&decision(r)&&(r.loss>=10||['Mistake','Blunder','Miss'].includes(r.label)||['Mistake','Blunder'].includes(r.quality)))+
  inspect('Critical moves found','Positions where the best move led the next option by ten percentage points or more, plus endgames with a single saving move. The first number counts the times the player found it.',r=>decision(r)&&r.critical,g=>g.length?g.filter(r=>r.solution==r.uci).length+' / '+g.length:'—')+
  inspect('Winning chances missed','Decisions marked Miss, including missed mates and opportunities to turn a previous error into an advantage.',r=>r.label=='Miss')+
  inspect('Missed mates','Stockfish found a forced mate before the decision and no forced mate after the move at the review depth.',mates)+
@@ -1900,7 +1937,7 @@ function exportPGN(){if(game.position)return studyPGN(false);downloadPGN(game.ra
 function downloadPGN(raw,name='knightnote.pgn'){
  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([raw],{type:'application/x-chess-pgn'}));a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)
 }
-function isSlip(r){return !r.forced&&r.label!='Book'&&(r.loss>=5||['Mistake','Blunder','Miss'].includes(r.label))}
+function isSlip(r){return !r.forced&&r.label!='Book'&&(r.loss>=5||['Mistake','Blunder','Miss'].includes(r.label)||['Mistake','Blunder'].includes(r.quality))}
 function slipColor(){return cfg.slips=='mine'?perspective():['0','1'].includes(cfg.slips)?Number(cfg.slips):null}
 function slipSide(){return slipColor()==null?'Both sides':sideName(slipColor())}
 function slipList(){const side=slipColor();return rows().filter(r=>isSlip(r)&&(side==null||side==r.side))}
@@ -3026,7 +3063,7 @@ def coach_position(b,m,best,r):
     if offer:
         take=offer['lines'][0]
         seq=line_moves(b,take['line'])
-        if len(seq)>=2 and seq[0]==best:
+        if len(seq)>=2 and seq[0]==best and not (r['label']=='Brilliant' and r.get('playedOffer')):
             add('If taken',b,seq,take['cp'],take['mate'])
             offered=offer_story(b,take,seq)
     r.update(plans=plans,red=[],ghost=b.piece_at(best.from_square).symbol() if not c.piece_at(best.from_square) else '')
@@ -3048,14 +3085,14 @@ def coach_position(b,m,best,r):
         primary='Stalemate'
         why='The king is not in check, but '+other+' has no legal move. That ends the game in a draw.'
         if better.is_checkmate():
-            r['label']='Miss'
+            apply_special(r,'Miss')
             detail=r['best']+' was checkmate. '+idea
         else:detail='Compare '+r['best']+'. '+idea
     elif r.get('table') and r['table']['outcome']==r['table']['after']==(1 if b.turn else -1) and not c.is_checkmate():
         primary,why,_,_=idea_for(b,[m]+reply,r['phase'])
         detail=('A quicker finish was available with '+r['best']+'.') if better.is_checkmate() else 'This move keeps the win. Compare '+r['best']+' for another route.'
     elif better.is_checkmate() and not c.is_checkmate() and r['cp']*(1 if b.turn else -1)<=90000:
-        r['label']='Miss'
+        apply_special(r,'Miss')
         primary='Missed mate'
         why=r['best']+' was checkmate. '+idea
         detail=('After '+r['san']+', '+other+' can keep playing with '+c.san(reply[0])+'.') if reply else ''
@@ -3167,12 +3204,13 @@ def annotate(b,r,prior,tc,speed,local):
     duration=seconds(tc) if speed==speed_name(tc) else SPEEDS.get(speed,0)
     r['modelLoss']=r['loss'] if 'engine' in r else max(0,(p-q)*(1-2*r['side']))
     r.update(solution=best.uci(),elo=None,forced=forced,fen=b.fen(),choices=[a.uci() for a in b.legal_moves] if not b.is_game_over() else [])
+    special_grade(b,m,r,r.get('defenses',[]),prior[-1]['loss'] if prior else 0)
     # A saturated winning probability can hide a newly forced mate.
     sign=1 if side else -1
     if not r.get('table') and m!=best and r['before']*sign>=-90000 and r['cp']*sign < -90000:
-        r.update(label='Blunder' if r['loss']>=20 else 'Mistake',warning='This allows forced checkmate. Compare the best defense below.')
+        r.update(warning='This allows forced checkmate. Compare the best defense below.')
     elif not r.get('table') and m!=best and r['before']*sign>90000 and r['cp']*sign<=90000:
-        r.update(label='Miss',warning='Stockfish found a forced mate before this move. Try to find the finishing sequence.')
+        r.update(warning='Stockfish found a forced mate before this move. Try to find the finishing sequence.')
     if not forced and r['label']!='Book' and r['phase']!='Opening' and len(prior)>=20 and 30<=duration<=86400 and (b.chess960 or speed in SPEEDS) and b.root().turn and (b.root().chess960_pos() is not None if b.chess960 else b.root().fen()==chess.STARTING_FEN):
         move_prediction(r,prior,duration,'Chess960' if b.chess960 else speed,local,unknown)
     r['cpLoss']=min(1000,max(0,(r['before']-r.get('engine',{}).get('comparison',r['cp']))*(1 if side else -1))) if m!=best else 0
@@ -3185,11 +3223,15 @@ def annotate(b,r,prior,tc,speed,local):
         r['recapture']=b.is_capture(previous)
         b.push(previous)
     r['fork']=not b.is_castling(m) and b.piece_type_at(m.from_square)!=chess.KING and len(hard_targets(played_position(b,m),m.to_square))>=2
-    special_grade(b,m,r,r.get('defenses',[]))
     coach_position(b,m,best,r)
-    if r['label']=='Miss' and not r.get('quality'):
-        r['quality']=ordinary_grade(r['loss'])
     if r['label']=='Tricky' and r.get('trap'):r['lesson']=r['trap']
+    if r['label']=='Great' and r.get('featureNote'):r['lesson']=r['featureNote']
+    if r['label']=='Brilliant' and r.get('playedOffer'):
+        take=r['playedOffer']['lines'][0]
+        seq=line_moves(b,take['line'])
+        if len(seq)>=2:
+            r['lesson']=offer_story(b,take,seq)
+            r['plans'].append(dict(title='If taken',steps=move_frames(b,seq),cp=take['cp'],mate=take['mate']))
     if r.get('table'):
         r['endNote']=table_words(r)
         story=pawn_ending(b,m,best,r['table'])
@@ -3727,7 +3769,7 @@ def progress_report(req):
                 own=[(i,r) for i,r in enumerate(rows) if r['side']==side]
                 if not own:continue
                 mistakes=[dict(ply=i,move=str(r['num'])+('…' if side else '.')+r['san'],theme=r['theme'],skill=r['bestTheme'],loss=r['loss'])
-                          for i,r in own if not r['forced'] and r['label']!='Book' and (r['loss']>=5 or r['label'] in ('Miss','Mistake','Blunder'))]
+                          for i,r in own if not r['forced'] and r['label']!='Book' and (r['loss']>=5 or r['label'] in ('Miss','Mistake','Blunder') or r.get('quality') in ('Mistake','Blunder'))]
                 reports.append(dict(key=f.stem,opponent=g['players'][1-side]['name'],side=side,stamp=info.get('stamp') or 0,speed=speed,
                                     variant=info.get('variant','Standard'),accuracy=[r['acc'] for i,r in own],mistakes=mistakes))
             except (OSError,KeyError,IndexError,TypeError,ValueError):continue
